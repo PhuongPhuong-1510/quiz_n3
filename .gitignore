@@ -2,3 +2,6 @@
 /tai-lieu-nghe/**/*.mp4
 /tai-lieu-nghe/**/*.webm
 /tai-lieu-nghe/**/*.mov
+
+# Gói dữ liệu được tạo tự động trong bước build Vercel.
+/data/bundles/

@@ -2982,9 +2982,12 @@
       padding:8px 12px !important; border-radius:7px !important; min-height:34px; width:auto !important;
       font-size:12px !important; line-height:1.3; flex:none !important; box-shadow:none !important; white-space:nowrap; }
     .lookup-trigger:hover { border-color:var(--seal-red) !important; color:var(--seal-red) !important; }
-    body.content-vocab #btnLookupWord { display:none !important; }
-    body.content-sentence #btnLookupWord, body.content-grammar #btnLookupWord { display:inline-flex !important; }
-    body:not(.content-vocab) #modeSaved { display:none !important; }
+    #btnLookupWord { display:inline-flex !important; }
+    .lookup-scope { display:grid; gap:8px; margin:12px 0; padding:10px; border:1px solid var(--line); border-radius:7px; }
+    .lookup-scope label, .lookup-save-lesson { display:grid; gap:5px; font-size:14px; }
+    .lookup-scope select, .lookup-save-lesson select { width:100%; min-width:0; padding:9px; font:inherit; border:1px solid var(--line); border-radius:5px; background:#fff; color:var(--ink); }
+    .lookup-loc-reading { display:block; color:var(--aizome); margin-top:3px; }
+    .card-lesson-name { margin:0 0 10px; font-size:14px; color:var(--aizome); overflow-wrap:anywhere; }
     .lookup-overlay[hidden] { display:none !important; }
     .lookup-overlay { position:fixed; inset:0; z-index:10000; padding:20px 14px; background:rgba(19,24,27,.65);
       display:flex; justify-content:center; align-items:center; overflow-y:auto; }
@@ -3874,7 +3877,7 @@
         Từ hay sai (<span id="wrongCountBadge">0</span>)
       </button>
       <button type="button" class="mode-btn" id="modeImportant">
-        ★ Từ hay quên (<span id="importantCountBadge">0</span>)
+        ★ Từ cần nhớ trong bài (<span id="importantCountBadge">0</span>)
       </button>
       <button type="button" class="mode-btn" id="modeSaved">
         📒 Từ cần nhớ (<span id="rememberCountBadge">0</span>)
@@ -3893,6 +3896,7 @@
 
     <div id="quizArea">
       <div class="card">
+        <p id="cardLessonName" class="card-lesson-name"></p>
         <div class="card-tools" aria-label="Công cụ của câu hiện tại">
           <button type="button" id="btnLookupWord" class="lookup-trigger" title="Bôi đen từ lạ trong câu rồi tra">⌕ Tra từ mới</button>
           <button type="button" class="listen-button" id="btnListen" aria-label="Nghe phát âm tiếng Nhật"
@@ -4020,6 +4024,12 @@
         <button type="button" id="lookupTabSearch" class="active">Tra từ</button>
         <button type="button" id="lookupTabSaved">Từ cần nhớ (<span id="lookupSavedCount">0</span>)</button>
       </div>
+      <div class="lookup-scope">
+        <label>Xem từ cần nhớ của bài / trang
+          <select id="lookupLessonFilter" aria-label="Lọc từ cần nhớ theo bài"></select>
+        </label>
+        <small>Mỗi phần học và mỗi bài / trang có danh sách riêng. Từ mới chỉ được lưu vào một bài bạn chọn.</small>
+      </div>
       <div id="lookupSearchPane">
         <form id="lookupForm" class="lookup-search" autocomplete="off">
           <input type="search" id="lookupQuery" placeholder="Ví dụ: 約束, 勉強, べんきょう" aria-label="Từ tiếng Nhật cần tra">
@@ -4038,6 +4048,9 @@
         </div>
         <div class="lookup-edit">
           <div class="lookup-edit-title">Thông tin từ muốn lưu</div>
+          <label class="lookup-save-lesson">Lưu từ vào bài / trang
+            <select id="lookupSaveLesson" aria-label="Bài nhận từ cần nhớ"></select>
+          </label>
           <div class="lookup-edit-grid">
             <label>Từ (Kanji / Kana)<input id="lookupWord" maxlength="90" placeholder="約束" lang="ja"></label>
             <label>Hiragana / Katakana<input id="lookupKana" maxlength="90" placeholder="やくそく" lang="ja"></label>
@@ -4054,7 +4067,11 @@
         </div>
       </div>
       <div id="lookupSavedPane" hidden>
-        <p class="lookup-small">Các từ được lưu trên trình duyệt này. Chọn “Luyện” để học theo bài luyện từ vựng hiện tại.</p>
+        <p class="lookup-small">Các từ được lưu trên trình duyệt này, tách riêng theo phần học và bài / trang. Chọn “Dữ liệu cũ chưa phân bài” ở bộ lọc để xem các từ đã lưu trước đây và gán vào đúng bài.</p>
+        <label class="lookup-save-lesson">Bài / trang nhận từ nhập JSON hoặc dữ liệu cũ
+          <select id="lookupLegacyLesson" aria-label="Bài nhận dữ liệu cũ"></select>
+        </label>
+        <button type="button" class="lookup-secondary" id="lookupImportLegacyStars" hidden>Chuyển dấu ★ cũ vào bài này</button>
         <div id="lookupSavedList" class="lookup-saved-list"></div>
         <div class="lookup-editor-actions">
           <button type="button" class="lookup-main-btn" id="lookupPractice">Luyện các từ cần nhớ →</button>
@@ -4066,6 +4083,7 @@
     </section>
   </div>
 
+  <script src="./data/study-bundles.js"></script>
   <script src="./data/danh-sach-data.js"></script>
   <script>
     /*
@@ -4073,18 +4091,36 @@
     nguyên khối { name: "...", words: [...] } và thay dữ liệu bên trong.
     "name" có thể là ngày tháng, tên bài hoặc bất cứ tên nào bạn muốn.
   */
-const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
+    const REMEMBER_WORDS_KEY = "japaneseQuizRememberWords_scoped_v2";
+    const LEGACY_REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
+    const LEGACY_NOTEBOOK = "legacy";
     function loadRememberWords() {
       try {
-        const data = JSON.parse(localStorage.getItem(REMEMBER_WORDS_KEY) || "[]");
-        return Array.isArray(data) ? data.filter(x => x && x.kanji && x.kana && x.romaji && x.meaning) : [];
+        const scoped = localStorage.getItem(REMEMBER_WORDS_KEY);
+        const data = JSON.parse(scoped || localStorage.getItem(LEGACY_REMEMBER_WORDS_KEY) || "[]");
+        return Array.isArray(data) ? data.filter(x => x && x.kanji && x.kana && x.romaji && x.meaning)
+          .map(x => ({ ...x, notebookScope: x.notebookScope || LEGACY_NOTEBOOK,
+            notebookLesson: x.notebookLesson || "Chưa phân bài (dữ liệu cũ)" })) : [];
       } catch (_) { return []; }
     }
     const REMEMBER_WORDS = loadRememberWords();
-    const REMEMBER_SET = { name: "★ Từ cần nhớ · tự lưu", words: REMEMBER_WORDS };
+    function rememberRecordKey(word) {
+      return JSON.stringify([word.notebookScope, word.notebookLesson, normLookup(word.kanji), lookupToHiragana(word.kana)]);
+    }
+    let rememberWordsSnapshot = new Map(REMEMBER_WORDS.map(word => [rememberRecordKey(word), JSON.stringify(word)]));
     function persistRememberWords() {
       try {
-        localStorage.setItem(REMEMBER_WORDS_KEY, JSON.stringify(REMEMBER_WORDS));
+        // Chỉ ghi các thay đổi của tab này để không ghi đè bài vừa lưu ở tab khác.
+        const current = new Map(REMEMBER_WORDS.map(word => [rememberRecordKey(word), word]));
+        const merged = new Map(loadRememberWords().map(word => [rememberRecordKey(word), word]));
+        for (const key of rememberWordsSnapshot.keys()) if (!current.has(key)) merged.delete(key);
+        for (const [key, word] of current) {
+          if (rememberWordsSnapshot.get(key) !== JSON.stringify(word)) merged.set(key, word);
+        }
+        const words = [...merged.values()];
+        localStorage.setItem(REMEMBER_WORDS_KEY, JSON.stringify(words));
+        REMEMBER_WORDS.splice(0, REMEMBER_WORDS.length, ...words);
+        rememberWordsSnapshot = new Map(words.map(word => [rememberRecordKey(word), JSON.stringify(word)]));
         if (typeof cachedAdverbVocab !== "undefined") cachedAdverbVocab = null;
         if (typeof cachedSynonymIndex !== "undefined") cachedSynonymIndex = null;
         quizLexicon = null;
@@ -4094,7 +4130,10 @@ const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
       }
       catch (_) { return false; }
     }
-    const VOCAB_SETS = window.VOCAB_SETS || [];
+    const VOCAB_SETS = (window.VOCAB_SETS || []).map(set => ({
+      ...set,
+      words: (set.words || []).map(word => ({ ...word, notebookLesson: set.name })),
+    }));
     const SENTENCE_SETS = (window.SENTENCE_SETS || []).map((set) => ({
       name: set.name,
       words: (set.sentences || []).map((sentence, index) => ({
@@ -4102,6 +4141,7 @@ const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
         kana: sentence.hiragana,
         type: "Câu ví dụ",
         contentKind: "sentence",
+        notebookLesson: set.name,
         setName: set.name,
         contentId: `${set.name}-${index}`,
       })),
@@ -4127,6 +4167,7 @@ const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
           type: "Tự nhớ ngữ pháp",
           direction: "recall",
           contentKind: "grammar",
+          notebookLesson: set.name,
           structure: pattern,
           grammarMeaning: grammar.meaning,
           grammarNote: grammarUsage,
@@ -4139,6 +4180,7 @@ const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
           kana: example.hiragana,
           type: example.direction === "ja-vi" ? "Nhật → Romaji + nghĩa Việt" : "Việt → Romaji",
           contentKind: "grammar",
+          notebookLesson: set.name,
           setName: set.name,
           structure: pattern,
           grammarMeaning: grammar.meaning,
@@ -4157,6 +4199,7 @@ const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
         meaning: q.explanation || "",
         type: q.section || "Đề sách JLPT",
         contentKind: "book-quiz",
+        notebookLesson: set.name,
         setName: set.name,
         contentId: `book-${set.name}-${index}`,
         bookQuiz: q,
@@ -4195,7 +4238,7 @@ const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
     function getQuizContentSets(qMode = quizMode) {
       const group = getQuizDatasetGroup(qMode);
       if (group === "book-quiz") return BOOK_QUIZ_SETS;
-      if (group === "vocab") return [...VOCAB_SETS, REMEMBER_SET];
+      if (group === "vocab") return VOCAB_SETS;
       if (group === "sentence") return SENTENCE_SETS;
       if (group === "adv") {
         // Hiện cả bộ Câu ví dụ lẫn bộ Ngữ pháp ngay trong khung tick Chương / Bài
@@ -4203,7 +4246,7 @@ const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
           name: `Ngữ pháp · ${set.name}`,
           words: (set.words || [])
             .filter((w) => w.direction !== "recall")
-            .map((w) => ({ ...w, setName: set.name })),
+            .map((w) => ({ ...w, setName: set.name, notebookLesson: `Ngữ pháp · ${set.name}` })),
         }));
         return [...SENTENCE_SETS, ...grammarAsAdvSets];
       }
@@ -4214,7 +4257,33 @@ const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
       contentType === "sentence" ? SENTENCE_SETS
       : contentType === "grammar" ? GRAMMAR_SETS
       : contentType === "quiz" ? getQuizContentSets(quizMode)
-      : [...VOCAB_SETS, REMEMBER_SET];
+      : VOCAB_SETS;
+
+    // Khóa danh sách dùng tên bộ ổn định, không dùng vị trí checkbox trong danh mục.
+    function notebookSectionKey() {
+      return contentType === "quiz" ? `quiz:${quizMode}` : contentType;
+    }
+
+    function selectedNotebookLessons() {
+      return [...selectedDays].map(day => CONTENT_SETS[day]?.name).filter(Boolean);
+    }
+
+    function scopedRememberWords(lesson = "*") {
+      const names = new Set(selectedNotebookLessons());
+      return REMEMBER_WORDS.filter(word => word.notebookScope === notebookSectionKey()
+        && names.has(word.notebookLesson) && (lesson === "*" || word.notebookLesson === lesson));
+    }
+
+    function importantKey(word) {
+      return JSON.stringify([notebookSectionKey(), word.notebookLesson || word.setName || "", wordKey(word)]);
+    }
+
+    function scopedImportantItems() {
+      const items = [...selectedDays].flatMap(day => CONTENT_SETS[day]?.words || []);
+      if (contentType === "vocab") items.push(...scopedRememberWords());
+      return removeDuplicateWords(filterItemsForCurrentMode(items.filter(item =>
+        importantSet.has(importantKey(item)) && !skippedSet.has(wordKey(item)))));
+    }
 
     document.body.classList.add(`content-${contentType}`);
     document.querySelectorAll("[data-content]").forEach((tab) => {
@@ -4540,7 +4609,8 @@ const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
     // Mỗi phần có bộ nhớ riêng; trạng thái của câu không lẫn với từ vựng.
     const WRONG_STORE_KEY = contentType === "vocab" ? "vocabBai2WrongWords_v1" : `japaneseQuizWrong_${contentType}_v1`;
     const SKIPPED_STORE_KEY = contentType === "vocab" ? "vocabBai2SkippedWords_v1" : `japaneseQuizSkipped_${contentType}_v1`;
-    const IMPORTANT_STORE_KEY = contentType === "vocab" ? "vocabImportantWords_v1" : `japaneseQuizImportant_${contentType}_v1`;
+    const LEGACY_IMPORTANT_STORE_KEY = contentType === "vocab" ? "vocabImportantWords_v1" : `japaneseQuizImportant_${contentType}_v1`;
+    const IMPORTANT_STORE_KEY = "japaneseQuizImportant_scoped_v2";
     const MEANING_ALIASES_STORE_KEY = contentType === "vocab" ? "vocabMeaningAliases_v1" : `japaneseQuizMeaningAliases_${contentType}_v1`;
     const RECALL_ANSWER_ALIASES_STORE_KEY = "japaneseGrammarRecallAnswerAliases_v1";
 
@@ -4552,6 +4622,7 @@ const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
       if (word.contentId) return `${contentType}\u0000${word.contentId}`;
       const kanji = kanjiKey(word);
       const kana = String(word.kana || "").normalize("NFKC").trim();
+      if (word.notebookScope) return JSON.stringify(["remember", word.notebookScope, word.notebookLesson, kanji, kana]);
       return `${kanji}\u0000${kana}`;
     }
 
@@ -4676,8 +4747,24 @@ const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
 
     function saveImportantSet() {
       try {
-        localStorage.setItem(IMPORTANT_STORE_KEY, JSON.stringify([...importantSet]));
-      } catch (e) { }
+        const merged = loadImportantSet();
+        for (const key of importantSnapshot) if (!importantSet.has(key)) merged.delete(key);
+        for (const key of importantSet) if (!importantSnapshot.has(key)) merged.add(key);
+        localStorage.setItem(IMPORTANT_STORE_KEY, JSON.stringify([...merged]));
+        importantSet = merged;
+        importantSnapshot = new Set(merged);
+        return true;
+      } catch (e) { return false; }
+    }
+
+    function legacyImportantItems(lesson) {
+      try {
+        const keys = JSON.parse(localStorage.getItem(LEGACY_IMPORTANT_STORE_KEY) || "[]");
+        if (!Array.isArray(keys)) return [];
+        const old = new Set(keys);
+        const set = CONTENT_SETS.find(set => set.name === lesson);
+        return (set?.words || []).filter(item => old.has(wordKey(item)) && !importantSet.has(importantKey(item)));
+      } catch (_) { return []; }
     }
 
     let wrongSet = loadWrongSet();
@@ -4685,6 +4772,7 @@ const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
     let skippedSet = loadSkippedSet();
     saveSkippedSet();
     let importantSet = loadImportantSet();
+    let importantSnapshot = new Set(importantSet);
     saveImportantSet();
     let mode = contentType === "vocab" && new URLSearchParams(location.search).get("ds") === "tucan" ? "saved" : "all";
     const STUDY_MODE_KEY = "japaneseQuizActiveStudyMode_v1";
@@ -6184,6 +6272,7 @@ const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
           selectedDays = loadSelectedDaysForCurrentSets();
           draftSelectedDays = new Set(selectedDays);
         }
+        mode = mode === "saved" ? "all" : mode;
         renderDayOptions();
         updateWrongBadge();
         updateImportantBadge();
@@ -6472,7 +6561,7 @@ const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
     updateBatchControls();
 
     function quizSessionKey() {
-      return `${contentType}::${studyMode}::${grammarMode}::${quizMode}::${mode}`;
+      return `${contentType}::${studyMode}::${grammarMode}::${quizMode}::${mode}::${JSON.stringify(selectedNotebookLessons().sort())}`;
     }
     const SESSION_STORE_KEY = `japaneseQuizSessions_${contentType}_v1`;
     const BATCH_QUEUE_STORE_KEY = `japaneseQuizBatchQueues_${contentType}_v1`;
@@ -6544,7 +6633,7 @@ const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
       if (!raw || !Array.isArray(raw.orderKeys) || !raw.orderKeys.length) return null;
 
       const byKey = new Map(
-        CONTENT_SETS.flatMap((s) => s.words || []).map((item) => [wordKey(item), item])
+        getModeSource().map((item) => [wordKey(item), item])
       );
       const restoredOrder = raw.orderKeys.map((k) => byKey.get(k)).filter(Boolean);
       if (!restoredOrder.length) return null;
@@ -6716,11 +6805,11 @@ const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
 
     function getModeSource() {
       const source = mode === "saved" && contentType === "vocab"
-        ? REMEMBER_WORDS.filter((item) => !skippedSet.has(wordKey(item)))
+        ? scopedRememberWords().filter((item) => !skippedSet.has(wordKey(item)))
         : mode === "wrong"
           ? getAllWords().filter((item) => wrongSet.has(wrongWordKey(item)) && !skippedSet.has(wordKey(item)))
           : mode === "important"
-            ? getAllWords().filter((item) => importantSet.has(wordKey(item)) && !skippedSet.has(wordKey(item)))
+            ? scopedImportantItems()
             : getDailyWords().filter((item) => !skippedSet.has(wordKey(item)));
 
       return filterItemsForCurrentMode(source);
@@ -6788,6 +6877,9 @@ const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
     }
 
     function renderDayOptions() {
+      updateRememberBadge();
+      const importantNoun = currentUnitLabel() === "từ" ? "Từ" : "Câu";
+      modeImportantBtn.firstChild.textContent = `★ ${importantNoun} cần nhớ trong bài (`;
       const appliedAll = selectedDays.size === CONTENT_SETS.length;
       const partText = appliedAll ? "Tất cả" : `${selectedDays.size} phần`;
       const unit = currentUnitLabel();
@@ -7050,11 +7142,7 @@ localStorage.setItem(currentDayStoreKey(), JSON.stringify([...selectedDays]));
     }
 
     function updateImportantBadge() {
-      const count = contentType === "quiz"
-        ? filterItemsForCurrentMode(
-            getAllWords().filter((item) => importantSet.has(wordKey(item)) && !skippedSet.has(wordKey(item)))
-          ).length
-        : importantSet.size;
+      const count = scopedImportantItems().length;
       importantCountBadge.textContent = count;
       modeImportantBtn.disabled = count === 0 && mode !== "important";
     }
@@ -7090,8 +7178,8 @@ localStorage.setItem(currentDayStoreKey(), JSON.stringify([...selectedDays]));
     });
 
     modeImportantBtn.addEventListener("click", () => {
-      if (importantSet.size === 0) {
-        alert("Chưa có từ hay quên nào. Bấm ngôi sao trên thẻ từ để thêm vào danh sách.");
+      if (!scopedImportantItems().length) {
+        alert("Chưa có mục cần nhớ trong bài đang chọn. Bấm ngôi sao trên thẻ để thêm vào đúng bài.");
         return;
       }
       if (mode === "important") return;
@@ -7168,22 +7256,22 @@ localStorage.setItem(currentDayStoreKey(), JSON.stringify([...selectedDays]));
     btnImportantStar.addEventListener("click", () => {
       const item = checked ? order[idx - 1] : order[idx];
       if (!item) return;
-      const key = wordKey(item);
+      const key = importantKey(item);
+      const wasImportant = importantSet.has(key);
       if (importantSet.has(key)) importantSet.delete(key);
       else importantSet.add(key);
-      saveImportantSet();
+      if (!saveImportantSet()) {
+        if (wasImportant) importantSet.add(key); else importantSet.delete(key);
+        alert("Không lưu được dấu cần nhớ. Hãy kiểm tra bộ nhớ trình duyệt."); return;
+      }
       updateImportantBadge();
 
       const isImportant = importantSet.has(key);
       btnImportantStar.classList.toggle("active", isImportant);
       btnImportantStar.textContent = isImportant ? "★" : "☆";
       btnImportantStar.setAttribute("aria-pressed", String(isImportant));
-      btnImportantStar.setAttribute("aria-label", isImportant
-        ? "Bỏ đánh dấu từ hay quên"
-        : "Đánh dấu từ hay quên");
-      btnImportantStar.title = isImportant
-        ? "Bấm để bỏ khỏi danh sách từ hay quên"
-        : "Đánh dấu từ này là từ hay quên";
+      btnImportantStar.setAttribute("aria-label", isImportant ? "Bỏ đánh dấu cần nhớ" : "Đánh dấu cần nhớ trong bài này");
+      btnImportantStar.title = `${isImportant ? "Bỏ khỏi" : "Thêm vào"} danh sách cần nhớ · ${item.notebookLesson}`;
     });
 
     function showSkippedList() {
@@ -7994,16 +8082,13 @@ const isRecall = contentType === "grammar" && grammarMode === "recall" && item.d
       const inAnyQuiz = inChoiceQuiz || inStarQuiz;
       starState = null;
       kanjiDisplay.classList.remove("quiz-sentence-prompt");    
-      const isImportant = importantSet.has(wordKey(item));
+      document.getElementById("cardLessonName").textContent = item.notebookLesson || item.setName || "";
+      const isImportant = importantSet.has(importantKey(item));
       btnImportantStar.classList.toggle("active", isImportant);
       btnImportantStar.textContent = isImportant ? "★" : "☆";
       btnImportantStar.setAttribute("aria-pressed", String(isImportant));
-      btnImportantStar.setAttribute("aria-label", isImportant
-        ? "Bỏ đánh dấu từ hay quên"
-        : "Đánh dấu từ hay quên");
-      btnImportantStar.title = isImportant
-        ? "Bấm để bỏ khỏi danh sách từ hay quên"
-        : "Đánh dấu từ này là từ hay quên";
+      btnImportantStar.setAttribute("aria-label", isImportant ? "Bỏ đánh dấu cần nhớ" : "Đánh dấu cần nhớ trong bài này");
+      btnImportantStar.title = `${isImportant ? "Bỏ khỏi" : "Thêm vào"} danh sách cần nhớ · ${item.notebookLesson}`;
       const isSkipped = skippedSet.has(wordKey(item));
       btnStar.classList.toggle("active", isSkipped);
       btnStar.textContent = "⊘";
@@ -9403,17 +9488,54 @@ const isRecall = contentType === "grammar" && grammarMode === "recall" && item.d
     const lookupSearchPane = document.getElementById("lookupSearchPane");
     const lookupSavedPane = document.getElementById("lookupSavedPane");
     const lookupSavedList = document.getElementById("lookupSavedList");
-    const rememberCountBadge = document.getElementById("rememberCountBadge");
-    const lookupSavedCount = document.getElementById("lookupSavedCount");
+    const lookupLessonFilter = document.getElementById("lookupLessonFilter");
+    const lookupSaveLesson = document.getElementById("lookupSaveLesson");
+    const lookupLegacyLesson = document.getElementById("lookupLegacyLesson");
+    const lookupImportLegacyStars = document.getElementById("lookupImportLegacyStars");
     let lookupSelection = -1;
     let lookupCandidates = [];
     let lastLookupFocus = null;
     let lookupRequestSequence = 0;
+    let lookupEditingWord = null;
 
     function updateRememberBadge() {
-      if (rememberCountBadge) rememberCountBadge.textContent = REMEMBER_WORDS.length;
-      lookupSavedCount.textContent = REMEMBER_WORDS.length;
-      if (modeSavedBtn) modeSavedBtn.disabled = REMEMBER_WORDS.length === 0 && mode !== "saved";
+      const count = scopedRememberWords().length;
+      document.getElementById("rememberCountBadge").textContent = count;
+      document.getElementById("lookupSavedCount").textContent = count;
+      if (modeSavedBtn) modeSavedBtn.disabled = false;
+    }
+
+    function populateNotebookSelectors() {
+      const names = selectedNotebookLessons();
+      const current = checked ? order[idx - 1] : order[idx];
+      const preferred = names.includes(current?.notebookLesson) ? current.notebookLesson : names[0];
+      for (const select of [lookupLessonFilter, lookupSaveLesson, lookupLegacyLesson]) {
+        select.replaceChildren();
+        const add = (value, label) => {
+          const option = document.createElement("option"); option.value = value; option.textContent = label;
+          select.appendChild(option);
+        };
+        if (select === lookupLessonFilter) add("*", "Tất cả bài / trang đang chọn");
+        names.forEach(name => add(name, name));
+        if (select === lookupLessonFilter && REMEMBER_WORDS.some(w => w.notebookScope === LEGACY_NOTEBOOK)) {
+          add(LEGACY_NOTEBOOK, "Dữ liệu cũ chưa phân bài");
+        }
+        select.value = select === lookupLessonFilter ? "*" : preferred || "";
+      }
+      document.getElementById("lookupPractice").hidden = contentType !== "vocab";
+      updateLegacyStarButton();
+    }
+
+    function updateLegacyStarButton() {
+      const count = legacyImportantItems(lookupLegacyLesson.value).length;
+      lookupImportLegacyStars.hidden = count === 0;
+      lookupImportLegacyStars.textContent = `Chuyển ${count} dấu ★ cũ vào bài này`;
+    }
+
+    function visibleRememberWords() {
+      return lookupLessonFilter.value === LEGACY_NOTEBOOK
+        ? REMEMBER_WORDS.filter(w => w.notebookScope === LEGACY_NOTEBOOK)
+        : scopedRememberWords(lookupLessonFilter.value || "*");
     }
 
     function setLookupStatus(message, kind = "") {
@@ -9456,7 +9578,7 @@ const isRecall = contentType === "grammar" && grammarMode === "recall" && item.d
 
     function normalizeLookupItem(item, source="Giáo trình") {
       const kanji=String(item.kanji || item.word || '').trim();
-      const kana=String(item.kana || item.hiragana || item.reading || '').trim();
+      const kana=String(item.kana || item.hiragana || item.reading || (/^[\u3040-\u30ffー]+$/.test(kanji) ? kanji : '')).trim();
       const meaning=String(item.meaning || '').trim();
       return {kanji, kana, romaji:String(item.romaji || kanaToRomaji(kana)).trim(),
         meaning, type:String(item.type || 'Từ mới'), source,
@@ -9493,7 +9615,7 @@ const isRecall = contentType === "grammar" && grammarMode === "recall" && item.d
     }
 
     function allLocalVocabWithSource() {
-      const fromSaved = REMEMBER_WORDS.map(w => normalizeLookupItem(w, "★ Từ cần nhớ"));
+      const fromSaved = scopedRememberWords().map(w => normalizeLookupItem(w, `★ Từ cần nhớ · ${w.notebookLesson}`));
       const fromSets = VOCAB_SETS.flatMap(set =>
         (set.words || []).map(w => normalizeLookupItem(w, set.name || "Giáo trình"))
       );
@@ -9572,11 +9694,11 @@ const isRecall = contentType === "grammar" && grammarMode === "recall" && item.d
             const isExactHit = (q && textKanji.includes(q)) || (qHira && textKana.includes(qHira));
 
             if (isExactHit) {
-              exactMatches.push({ kind: group.kind, setName, kanji: item.kanji, meaning: item.meaning });
+              exactMatches.push({ kind: group.kind, setName, kanji: item.kanji, kana: textKana, romaji: item.romaji, meaning: item.meaning });
             } else if (allowKanjiFallback && kanjiChars.length) {
               const matched = kanjiChars.filter(ch => textKanji.includes(ch)).length;
               if (matched > 0) {
-                kanjiMatches.push({ kind: group.kind, setName, kanji: item.kanji, meaning: item.meaning, matched });
+                kanjiMatches.push({ kind: group.kind, setName, kanji: item.kanji, kana: textKana, romaji: item.romaji, meaning: item.meaning, matched });
               }
             }
           }
@@ -9605,7 +9727,11 @@ const isRecall = contentType === "grammar" && grammarMode === "recall" && item.d
         const text = document.createElement("div");
         text.className = "lookup-loc-text";
         text.textContent = `${entry.kanji} — ${entry.meaning || ""}`;
-        row.append(meta, text);
+        const reading = document.createElement("small");
+        reading.className = "lookup-loc-reading";
+        reading.lang = "ja";
+        reading.textContent = `Hiragana: ${entry.kana || "Chưa có cách đọc"}${entry.romaji ? " · Romaji: " + entry.romaji : ""}`;
+        row.append(meta, text, reading);
         lookupLocationsList.appendChild(row);
       });
 
@@ -9643,7 +9769,7 @@ const isRecall = contentType === "grammar" && grammarMode === "recall" && item.d
         const left=document.createElement('span');
         const word=document.createElement('strong');word.textContent=item.kanji;
         const detail=document.createElement('small');
-        detail.textContent=[item.kana, item.romaji, item.meaning || item.englishMeaning].filter(Boolean).join(' · ');
+        detail.textContent=[`Hiragana: ${lookupToHiragana(item.kana) || 'Chưa có cách đọc'}`, item.romaji, item.meaning || item.englishMeaning].filter(Boolean).join(' · ');
         left.append(word,detail);
         const origin=document.createElement('em');origin.textContent=item.source;
         btn.append(left,origin);
@@ -9745,6 +9871,7 @@ const isRecall = contentType === "grammar" && grammarMode === "recall" && item.d
       if (q.length > 90) { setLookupStatus('Chỉ tra một từ hoặc cụm ngắn (tối đa 90 ký tự).', 'error'); return; }
       document.getElementById('lookupExternal').href = urlForJdict(q);
       const requestId = ++lookupRequestSequence;
+      lookupEditingWord = null;
       const allowKanjiFallback = Boolean(lookupKanjiFallbackToggle?.checked);
 
       lookupSelection = -1;
@@ -9835,6 +9962,8 @@ const isRecall = contentType === "grammar" && grammarMode === "recall" && item.d
 
     function openLookupDialog(tab='search') {
       lastLookupFocus=document.activeElement;
+      lookupEditingWord = null;
+      populateNotebookSelectors();
       let selection='';
       try {
         const current=window.getSelection();
@@ -9885,47 +10014,84 @@ const isRecall = contentType === "grammar" && grammarMode === "recall" && item.d
       if(!kanji || !kana || !romaji || !meaning){
         setLookupStatus('Bạn cần điền đầy đủ từ, cách đọc Kana, Romaji và nghĩa tiếng Việt trước khi lưu.','error');return;
       }
-      const key=kanji+'\u0000'+kana;
-      const existing=REMEMBER_WORDS.find(item=>item.kanji.normalize('NFKC')+'\u0000'+item.kana.normalize('NFKC')===key);
+      const lesson = lookupSaveLesson.value;
+      if (!selectedNotebookLessons().includes(lesson)) {
+        setLookupStatus('Hãy chọn bài / trang nhận từ trước khi lưu.', 'error'); return;
+      }
+      const key=kanji+'\u0000'+lookupToHiragana(kana);
+      const existing=scopedRememberWords(lesson).find(item=>item !== lookupEditingWord && normLookup(item.kanji)+'\u0000'+lookupToHiragana(item.kana)===key);
       if(existing){
         setLookupStatus('Từ này đã có trong danh sách cần nhớ. Không tạo bản trùng.','ok');return;
       }
-      REMEMBER_WORDS.push({kanji,kana,romaji,meaning,type:lookupType.value.trim() || 'Từ mới',source:'Tra từ',createdAt:new Date().toISOString()});
+      const word = {kanji,kana,romaji,meaning,type:lookupType.value.trim() || 'Từ mới',source:'Tra từ',
+        notebookScope:notebookSectionKey(), notebookLesson:lesson, createdAt:lookupEditingWord?.createdAt || new Date().toISOString()};
+      const editIndex = lookupEditingWord ? REMEMBER_WORDS.indexOf(lookupEditingWord) : -1;
+      const previous = REMEMBER_WORDS[editIndex];
+      if (editIndex >= 0) REMEMBER_WORDS[editIndex] = word;
+      else REMEMBER_WORDS.push(word);
       if(!persistRememberWords()){
-        REMEMBER_WORDS.pop();setLookupStatus('Không thể lưu vào trình duyệt. Hãy kiểm tra bộ nhớ / chế độ riêng tư.','error');return;
+        if (editIndex >= 0) REMEMBER_WORDS[editIndex] = previous;
+        else REMEMBER_WORDS.pop();
+        setLookupStatus('Không thể lưu vào trình duyệt. Hãy kiểm tra bộ nhớ / chế độ riêng tư.','error');return;
       }
+      lookupEditingWord = null;
       updateRememberBadge();
-      setLookupStatus(`Đã thêm “${kanji}” vào Từ cần nhớ (${REMEMBER_WORDS.length} từ).`,'ok');
+      setLookupStatus(`Đã lưu “${kanji}” vào ${lesson} (${scopedRememberWords(lesson).length} từ cần nhớ).`,'ok');
       if(contentType==='vocab' && mode==='saved'){clearQuizProgress();init();}
     }
 
     function drawRememberedList() {
       updateRememberBadge();
+      updateLegacyStarButton();
       lookupSavedList.replaceChildren();
-      if(!REMEMBER_WORDS.length){
+      const visibleWords = visibleRememberWords();
+      document.getElementById('lookupPractice').disabled = !visibleWords.length || lookupLessonFilter.value === LEGACY_NOTEBOOK;
+      if(!visibleWords.length){
         const msg=document.createElement('p');msg.className='lookup-small';
-        msg.textContent='Chưa có từ nào. Chuyển sang “Tra từ”, tra rồi thêm vào danh sách.';
+        msg.textContent='Chưa có từ cần nhớ trong phạm vi này. Chuyển sang “Tra từ” rồi lưu vào đúng bài / trang.';
         lookupSavedList.appendChild(msg);return;
       }
-      [...REMEMBER_WORDS].reverse().forEach(item=>{
+      [...visibleWords].sort((a,b) => a.notebookLesson.localeCompare(b.notebookLesson, 'vi', {numeric:true}) || String(b.createdAt || '').localeCompare(String(a.createdAt || ''))).forEach(item=>{
         const row=document.createElement('div');row.className='lookup-saved-row';
         const info=document.createElement('div');
         const title=document.createElement('strong');title.textContent=item.kanji;
-        const detail=document.createElement('small');detail.textContent=[item.kana,item.romaji,item.meaning].filter(Boolean).join(' · ');
-        info.append(title,detail);
+        const detail=document.createElement('small');detail.textContent=[`Hiragana: ${lookupToHiragana(item.kana)}`,item.romaji,item.meaning].filter(Boolean).join(' · ');
+        const origin=document.createElement('small');origin.textContent=item.notebookLesson;
+        info.append(title,detail,origin);
         const actions=document.createElement('div');actions.className='lookup-saved-actions';
         const listen=document.createElement('button');listen.type='button';listen.className='lookup-secondary';listen.textContent='🔊';
         listen.title='Nghe';listen.addEventListener('click',()=>speakLookupItem(item.kanji,item.kana));
         const edit=document.createElement('button');edit.type='button';edit.className='lookup-secondary';edit.textContent='Sửa';
         edit.addEventListener('click',()=>{lookupQuery.value=item.kanji;lookupWord.value=item.kanji;lookupKana.value=item.kana;
           lookupRomaji.value=item.romaji;lookupMeaning.value=item.meaning;lookupType.value=item.type || 'Từ mới';
-          showLookupTab('search');setLookupStatus('Để cập nhật từ này, hãy xoá bản cũ trong danh sách rồi lưu bản đã sửa.');});
+          lookupEditingWord=item;
+          lookupSaveLesson.value=selectedNotebookLessons().includes(item.notebookLesson) ? item.notebookLesson : lookupLegacyLesson.value;
+          lookupEnglishNote.hidden=true;
+          showLookupTab('search');setLookupStatus('Chỉnh thông tin và chọn bài nhận từ, sau đó bấm lưu để cập nhật.');});
+        if (item.notebookScope === LEGACY_NOTEBOOK) {
+          const assign=document.createElement('button');assign.type='button';assign.className='lookup-secondary';assign.textContent='Gán vào bài';
+          assign.addEventListener('click',()=>{
+            const lesson=lookupLegacyLesson.value;
+            if(!selectedNotebookLessons().includes(lesson))return;
+            if(scopedRememberWords(lesson).some(w=>normLookup(w.kanji)===normLookup(item.kanji) && lookupToHiragana(w.kana)===lookupToHiragana(item.kana))){
+              alert('Từ này đã có trong bài đang chọn.');return;
+            }
+            const i=REMEMBER_WORDS.indexOf(item);if(i<0)return;
+            REMEMBER_WORDS[i]={...item,notebookScope:notebookSectionKey(),notebookLesson:lesson};
+            if(!persistRememberWords()){REMEMBER_WORDS[i]=item;alert('Không lưu được dữ liệu.');return;}
+            drawRememberedList();
+            if(contentType==='vocab' && mode==='saved'){clearQuizProgress();init();}
+          });
+          actions.appendChild(assign);
+        }
         const del=document.createElement('button');del.type='button';del.className='lookup-secondary';del.textContent='Xóa';
         del.addEventListener('click',()=>{
           if(!confirm(`Xóa “${item.kanji}” khỏi danh sách từ cần nhớ?`))return;
           const i=REMEMBER_WORDS.indexOf(item);
           if(i<0)return;
-          REMEMBER_WORDS.splice(i,1);persistRememberWords();drawRememberedList();
+          REMEMBER_WORDS.splice(i,1);
+          if(!persistRememberWords()){REMEMBER_WORDS.splice(i,0,item);alert('Không lưu được thay đổi.');return;}
+          drawRememberedList();
           if(contentType==='vocab' && mode==='saved'){clearQuizProgress();init();}
         });
         actions.append(listen,edit,del);row.append(info,actions);lookupSavedList.appendChild(row);
@@ -9941,15 +10107,33 @@ const isRecall = contentType === "grammar" && grammarMode === "recall" && item.d
     document.getElementById('lookupSpeak').addEventListener('click',()=>speakLookupItem(lookupWord.value,lookupKana.value));
     document.getElementById('lookupSave').addEventListener('click',saveLookupWord);
     lookupKana.addEventListener('input',()=>{lookupRomaji.value=kanaToRomaji(lookupKana.value);});
-    document.getElementById('lookupPractice').addEventListener('click',()=>{location.href='?phan=tuvung&ds=tucan';});
-    if(modeSavedBtn){modeSavedBtn.addEventListener('click',()=>{
-      if(!REMEMBER_WORDS.length){openLookupDialog('saved');return;}
-      if(mode==='saved')return;
-      saveCurrentSession();mode='saved';setModeButtons();init();
-    });}
+    lookupLessonFilter.addEventListener('change',drawRememberedList);
+    lookupLegacyLesson.addEventListener('change',updateLegacyStarButton);
+    lookupImportLegacyStars.addEventListener('click',()=>{
+      const items=legacyImportantItems(lookupLegacyLesson.value);
+      items.forEach(item=>importantSet.add(importantKey(item)));
+      if(!saveImportantSet()){
+        items.forEach(item=>importantSet.delete(importantKey(item)));
+        alert('Không lưu được dấu cần nhớ.');return;
+      }
+      updateImportantBadge();updateLegacyStarButton();
+      if(mode==='important'){clearQuizProgress();init();}
+    });
+    document.getElementById('lookupPractice').addEventListener('click',()=>{
+      if(contentType!=='vocab' || !visibleRememberWords().length || lookupLessonFilter.value===LEGACY_NOTEBOOK)return;
+      saveCurrentSession();
+      if(lookupLessonFilter.value !== '*'){
+        selectedDays=new Set([CONTENT_SETS.findIndex(set=>set.name===lookupLessonFilter.value)]);
+        draftSelectedDays=new Set(selectedDays);
+        localStorage.setItem(currentDayStoreKey(),JSON.stringify([...selectedDays]));
+        renderDayOptions();
+      }
+      closeLookupDialog();mode='saved';setModeButtons();init(true);
+    });
+    if(modeSavedBtn)modeSavedBtn.addEventListener('click',()=>openLookupDialog('saved'));
    
     document.getElementById('lookupExport').addEventListener('click',()=>{
-      const blob=new Blob([JSON.stringify(REMEMBER_WORDS,null,2)],{type:'application/json;charset=utf-8'});
+      const blob=new Blob([JSON.stringify(visibleRememberWords(),null,2)],{type:'application/json;charset=utf-8'});
       const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;
       a.download='tu-can-nho.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
     });
@@ -9959,16 +10143,21 @@ const isRecall = contentType === "grammar" && grammarMode === "recall" && item.d
       try {
         if(file.size>1024*1024)throw new Error('Tệp quá lớn (tối đa 1 MB)');
         const input=JSON.parse(await file.text());if(!Array.isArray(input))throw new Error('Tệp phải chứa một mảng JSON');
+        const lesson=lookupLegacyLesson.value;
+        if(!selectedNotebookLessons().includes(lesson))throw new Error('Hãy chọn bài / trang nhận từ');
         let added=0;
+        const before=REMEMBER_WORDS.slice();
         for(const item of input.slice(0,3000)) {
           if(!item || typeof item!=='object')continue;
           const w=normalizeLookupItem(item);
           if(!w.kanji || !w.kana || !w.romaji || !w.meaning)continue;
-          if(REMEMBER_WORDS.some(old=>old.kanji===w.kanji && old.kana===w.kana))continue;
-          REMEMBER_WORDS.push({...w,createdAt:new Date().toISOString()});added++;
+          if(scopedRememberWords(lesson).some(old=>normLookup(old.kanji)===normLookup(w.kanji) && lookupToHiragana(old.kana)===lookupToHiragana(w.kana)))continue;
+          REMEMBER_WORDS.push({...w,notebookScope:notebookSectionKey(),notebookLesson:lesson,createdAt:new Date().toISOString()});added++;
         }
-        if(!persistRememberWords())throw new Error('Không lưu được dữ liệu');
-        drawRememberedList();setLookupStatus(`Đã nhập ${added} từ không trùng.`, 'ok');
+        if(!persistRememberWords()){
+          REMEMBER_WORDS.splice(0,REMEMBER_WORDS.length,...before);throw new Error('Không lưu được dữ liệu');
+        }
+        drawRememberedList();setLookupStatus(`Đã nhập ${added} từ không trùng vào ${lesson}.`, 'ok');
         if(contentType==='vocab' && mode==='saved'){clearQuizProgress();init();}
       } catch(err){alert(`Không thể nhập danh sách: ${err.message}`);}
       finally{event.target.value='';}

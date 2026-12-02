@@ -144,7 +144,7 @@ self.addEventListener("fetch", (event) => {
         const fresh = await fetch(request);
         // Chỉ lưu response 200 (tránh lỗi Cache API với 206 Partial Content của PDF)
         if (fresh && fresh.status === 200) {
-          cache.put(cacheKey, fresh.clone());
+          event.waitUntil(cache.put(cacheKey, fresh.clone()));
         }
         return fresh;
       } catch (_) {

@@ -15,7 +15,7 @@ for (const [folder, list] of [['tu-vung', 'danh-sach-tu-vung.js'], ['cau-vi-du',
   }
 }
 run('const REMEMBER_WORDS = []; const REMEMBER_SET = { words: [] }; const contentType = "quiz"; let quizMode = "kanji-kana";');
-run(html.slice(html.indexOf('    const VOCAB_SETS = window.'), html.indexOf('    const BOOK_QUIZ_SETS =')));
+run(html.slice(html.indexOf('    const VOCAB_SETS ='), html.indexOf('    const BOOK_QUIZ_SETS =')));
 run('let CONTENT_SETS = VOCAB_SETS;');
 run(html.slice(html.indexOf('    let clozeCache ='), html.indexOf('    function isChoiceQuizMode()')));
 for (const name of ['CLOZE_STOPWORDS', 'NEGATIVE_ADVERBS', 'DAKUTEN_MAP', 'YOON_EXPAND']) {

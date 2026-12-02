@@ -25,7 +25,11 @@
     sectionLists = [VOCAB];
   }
 
-  sectionLists.forEach((listFile) => {
-    document.write('<script src="' + listFile + '"><\/script>');
+  const bundles = window.STUDY_DATA_BUNDLES || {};
+  const scripts = sectionLists.map(listFile => bundles[listFile] || listFile);
+  // Khai báo trước tất cả URL để trình duyệt tải song song; thứ tự thực thi vẫn giữ nguyên.
+  scripts.forEach(src => {
+    document.write('<link rel="preload" as="script" href="' + src + '">');
   });
+  document.write(scripts.map(src => '<script src="' + src + '"><\/script>').join(''));
 })();

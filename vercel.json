@@ -1,4 +1,22 @@
 {
-  "buildCommand": "node gen-cache.js",
-  "outputDirectory": "."
+  "buildCommand": "node build-data.js && node gen-cache.js",
+  "outputDirectory": ".",
+  "headers": [
+    {
+      "source": "/data/bundles/:path*",
+      "headers": [{"key":"Cache-Control","value":"public, max-age=31536000, immutable"}]
+    },
+    {
+      "source": "/data/study-bundles.js",
+      "headers": [{"key":"Cache-Control","value":"public, max-age=0, must-revalidate"}]
+    },
+    {
+      "source": "/sw.js",
+      "headers": [{"key":"Cache-Control","value":"public, max-age=0, must-revalidate"}]
+    },
+    {
+      "source": "/offline-files.js",
+      "headers": [{"key":"Cache-Control","value":"public, max-age=0, must-revalidate"}]
+    }
+  ]
 }
