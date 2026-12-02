@@ -3625,6 +3625,70 @@
       #practiceSettingsBody { padding: 4px 9px 12px; }
       #practiceSettingsDialog .study-settings { grid-template-columns: minmax(0, 1fr); }
     }
+
+    /* Tăng độ dễ đọc trên điện thoại và màn hình máy tính. */
+    .content-tab { font-size: 14px !important; }
+    .brand-kicker,
+    .stats span,
+    .section-label,
+    footer { font-size: 13px !important; }
+    .mode-btn,
+    .mode-clear,
+    .batch-settings label,
+    .batch-settings span,
+    .day-picker-title,
+    .daily-count,
+    .day-group-summary strong,
+    .day-group-summary small,
+    .day-item,
+    .retry-setting-text strong,
+    .retry-setting-text small,
+    .study-settings .day-picker-title,
+    .study-settings .daily-count,
+    .study-settings .batch-settings label,
+    .study-settings .batch-settings span,
+    .study-settings .batch-all-button,
+    .study-settings .retry-setting-text strong,
+    .study-settings .retry-setting-text small,
+    .practice-settings-open,
+    .practice-settings-heading button,
+    .voice-status { font-size: 14px !important; }
+    .type-display,
+    .grammar-context span,
+    .field label,
+    .answer-grid,
+    .answer-grid dt,
+    .answer-grid dd,
+    .grammar-recall-progress,
+    .grammar-meaning-toggle,
+    .sentence-correction-help,
+    .sentence-correction-fields label,
+    .star-hint-text,
+    .exam-review-ans,
+    .cloze-choice-meanings h3,
+    .cloze-meaning-row,
+    .lookup-head p,
+    .lookup-small,
+    .lookup-tabs button,
+    .lookup-status,
+    .lookup-result small,
+    .lookup-edit label,
+    .lookup-options,
+    .lookup-locations-title,
+    .lookup-loc-row,
+    .lookup-loc-meta,
+    .lookup-saved-row small,
+    .lookup-source-link { font-size: 14px !important; }
+    .field input,
+    .grammar-recall input,
+    .sentence-correction-fields input,
+    .sentence-correction-fields textarea,
+    .quiz-choice,
+    .cloze-prompt { font-size: 16px !important; }
+    .actions button,
+    .lookup-dialog button,
+    .lookup-search input { font-size: 15px !important; }
+    .practice-settings-heading h2 { font-size: 19px; }
   </style>
 </head>
 
@@ -4023,6 +4087,9 @@ const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
         localStorage.setItem(REMEMBER_WORDS_KEY, JSON.stringify(REMEMBER_WORDS));
         if (typeof cachedAdverbVocab !== "undefined") cachedAdverbVocab = null;
         if (typeof cachedSynonymIndex !== "undefined") cachedSynonymIndex = null;
+        quizLexicon = null;
+        clozeCache = new WeakMap();
+        advClozeCache = new WeakMap();
         return true;
       }
       catch (_) { return false; }
@@ -4719,8 +4786,8 @@ const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
     const btnStarHint = document.getElementById("btnStarHint");
     const starHintText = document.getElementById("starHintText");
 
-    const clozeCache = new WeakMap();
-    const advClozeCache = new WeakMap();
+    let clozeCache = new WeakMap();
+    let advClozeCache = new WeakMap();
     const starQuestionCache = new WeakMap();
     let starState = null;
     let cachedAdverbVocab = null;
@@ -4729,6 +4796,154 @@ const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
       typeof Intl !== "undefined" && Intl.Segmenter
         ? new Intl.Segmenter("ja", { granularity: "word" })
         : null;
+
+    // Chỉ lập chỉ mục từ/câu đang có trong RAM; không tải thêm bộ đề hay đáp án.
+    let quizLexicon = null;
+    const quizTokenBounds = new Map();
+    function quizScope(name) {
+      const text = stripAccents(String(name || "")).replace(/chuong\s*/g, "c").replace(/bai\s*/g, "b");
+      const chapter = text.match(/c\s*(\d+)/)?.[1];
+      const lesson = text.match(/b\s*(\d+)/)?.[1];
+      const page = text.match(/trang\s*(\d+)/)?.[1];
+      return chapter && lesson ? `c${Number(chapter)}b${Number(lesson)}${page ? `p${Number(page)}` : ""}` : "";
+    }
+    function quizForms(word) {
+      return [...new Set([word.kanji, word.kana].flatMap((text) =>
+        String(text || "").replace(/[（(][^）)]*[）)]/g, "").replace(/[～〜~]/g, "").split(/[／/]/)
+          .map((s) => s.trim()).filter((s) => /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー々]+$/u.test(s))))];
+    }
+    function quizInflections(word) {
+      if (!normalizeWordTypeGroup(word.type).startsWith("V")) return [];
+      const written = String(word.kanji || ""), kana = String(word.kana || "");
+      if (!written || !kana || !/^[\p{Script=Hiragana}\p{Script=Katakana}ー]+$/u.test(kana)) return [];
+      let cut = 1, endings;
+      if (written.endsWith("する") && kana.endsWith("する")) {
+        cut = 2; endings = ["して", "した", "しない", "します", "しました", "しません"];
+      } else if (written.endsWith("る") && (/(?:V2|一段)/i.test(word.type) || /\p{Script=Han}.*[えけげせぜてでねへべぺめれ]る$/u.test(written))) {
+        endings = ["て", "た", "ない", "ます", "ました", "ません"];
+      } else {
+        // る không rõ nhóm thì giữ nguyên, không đoán bừa cách chia.
+        const row = { う: ["い", "わ", "って", "った"], く: ["き", "か", "いて", "いた"],
+          ぐ: ["ぎ", "が", "いで", "いだ"], す: ["し", "さ", "して", "した"],
+          つ: ["ち", "た", "って", "った"], ぬ: ["に", "な", "んで", "んだ"],
+          ぶ: ["び", "ば", "んで", "んだ"], む: ["み", "ま", "んで", "んだ"] }[written.slice(-1)];
+        if (!row || !kana.endsWith(written.slice(-1))) return [];
+        endings = [row[2], row[3], row[1] + "ない", row[0] + "ます", row[0] + "ました", row[0] + "ません"];
+        if (written === "行く") [endings[0], endings[1]] = ["って", "った"];
+      }
+      return endings.map((ending, i) => ({ key: ["te", "ta", "nai", "masu", "mashita", "masen"][i],
+        text: written.slice(0, -cut) + ending, kana: kana.slice(0, -cut) + ending }));
+    }
+    function getQuizLexicon() {
+      if (quizLexicon) return quizLexicon;
+      const words = removeDuplicateWords([...VOCAB_SETS.flatMap((s) => s.words || []), ...REMEMBER_WORDS]);
+      const starts = new Map(), scopes = new Map(), sources = new Map(), readings = new Map();
+      const details = new Map(), byKey = new Map(), groups = new Map();
+      const examples = new Map(), sentences = [], corpus = new Set();
+      for (const word of words) {
+        const forms = quizForms(word), key = wordKey(word), group = normalizeWordTypeGroup(word.type);
+        const inflections = quizInflections(word);
+        details.set(word, { forms, inflections, key, group, kana: normJapanese(word.kana), meanings: meaningPartsAccented(word.meaning) });
+        byKey.set(key, word);
+        if (!groups.has(group)) groups.set(group, []);
+        groups.get(group).push(word);
+        for (const form of forms) {
+          if (!starts.has(form[0])) starts.set(form[0], []);
+          starts.get(form[0]).push({ word, form });
+        }
+        for (const surface of inflections) {
+          for (const form of new Set([surface.text, surface.kana])) {
+            if (!starts.has(form[0])) starts.set(form[0], []);
+            starts.get(form[0]).push({ word, form, formKey: surface.key, formKana: surface.kana });
+          }
+        }
+        const written = normJapanese(word.kanji);
+        if (!readings.has(written)) readings.set(written, new Set());
+        readings.get(written).add(normJapanese(word.kana));
+      }
+      for (const set of VOCAB_SETS) {
+        const scope = quizScope(set.name);
+        if (!scope) continue;
+        if (!scopes.has(scope)) scopes.set(scope, new Set());
+        for (const word of set.words || []) {
+          const key = wordKey(word);
+          scopes.get(scope).add(key);
+          if (!sources.has(key)) sources.set(key, new Set());
+          sources.get(key).add(scope.replace(/p\d+$/, ""));
+        }
+      }
+      for (const set of [...SENTENCE_SETS, ...GRAMMAR_SETS]) {
+        const scope = quizScope(set.name);
+        const list = (set.words || []).filter((w) => w.direction !== "recall" && w.kanji);
+        if (scope) examples.set(scope, [...(examples.get(scope) || []), ...list]);
+        for (const item of list) {
+          sentences.push(item);
+          corpus.add(normJapanese(item.kanji));
+        }
+      }
+      quizLexicon = { words, starts, scopes, sources, readings, details, byKey, groups, examples, sentences, corpus, contexts: new WeakMap() };
+      return quizLexicon;
+    }
+    function quizMatches(text) {
+      const index = getQuizLexicon(), hits = [], seen = new Set();
+      for (const first of new Set(text)) {
+        for (const { word, form, formKey, formKana } of index.starts.get(first) || []) {
+          const key = `${wordKey(word)}\u0000${form}`;
+          if (seen.has(key) || !text.includes(form)) continue;
+          seen.add(key);
+          const range = findWholeTokenRange(text, form);
+          if (range) hits.push({ word, matchedText: form, range, formKey, formKana });
+        }
+      }
+      return hits;
+    }
+    function quizDistance(a, b) {
+      a = normJapanese(a); b = normJapanese(b);
+      let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+      for (let i = 0; i < a.length; i++) {
+        const next = [i + 1];
+        for (let j = 0; j < b.length; j++) next.push(Math.min(next[j] + 1, row[j + 1] + 1, row[j] + (a[i] !== b[j])));
+        row = next;
+      }
+      return row[b.length];
+    }
+    function pickQuizDistractors(candidates, correctLabel) {
+      const unique = new Map();
+      for (const candidate of candidates) {
+        const key = normJapanese(candidate.label);
+        if (!key || key === normJapanese(correctLabel)) continue;
+        if (!unique.has(key) || unique.get(key).score < candidate.score) unique.set(key, candidate);
+      }
+      // Ngẫu nhiên trong mức điểm gần nhau, không xáo mất thứ hạng độ giống.
+      return [...unique.values()].map((c) => ({ ...c, rank: c.score + Math.random() * 1.5 }))
+        .sort((a, b) => b.rank - a.rank).slice(0, 3).map(({ label, word, meaning, kana }) => ({ label, word, meaning, kana, isCorrect: false }));
+    }
+    function quizMeaningsOverlap(a, b) {
+      const aParts = quizLexicon?.details.get(a)?.meanings || meaningPartsAccented(a.meaning);
+      const bParts = quizLexicon?.details.get(b)?.meanings || meaningPartsAccented(b.meaning);
+      return aParts.some((x) => bParts.some((y) => x === y || (x.length >= 5 && y.length >= 5 && (x.includes(y) || y.includes(x)))));
+    }
+    function quizObservedAlternative(text, range, replacement) {
+      return getQuizLexicon().corpus.has(normJapanese(text.slice(0, range.start) + replacement + text.slice(range.end)));
+    }
+    function quizContext(item) {
+      const index = getQuizLexicon();
+      if (index.contexts.has(item)) return index.contexts.get(item);
+      const key = wordKey(item);
+      const localScopes = [...index.scopes].filter(([, keys]) => keys.has(key)).map(([scope]) => scope);
+      const local = localScopes.flatMap((scope) => index.examples.get(scope) || []);
+      let result = null;
+      for (const sentence of [...local, ...index.sentences]) {
+        const text = String(sentence.kanji || "");
+        if (text.length > 90 || !text.includes(item.kanji) || !normJapanese(sentence.kana).includes(normJapanese(item.kana))) continue;
+        const range = findWholeTokenRange(text, item.kanji);
+        if (!range || text.indexOf(item.kanji, range.end) >= 0) continue;
+        result = { text, range };
+        break;
+      }
+      index.contexts.set(item, result);
+      return result;
+    }
 
     function isChoiceQuizMode() {
       return contentType === "quiz" && quizMode !== "gram-star";
@@ -4746,7 +4961,8 @@ const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
       "人","日","今","私","時","年","月","中","上","下","前","後","方","手","目","口","心","家","国",
       "こと","もの","とき","ところ","ため","よう","ほう","ひと","いま","わたし","ぼく",
       "する","ある","いる","なる","言う","見る","行く","来る","思う","知る","出る","入る","持つ","取る",
-      "大きい","小さい","多い","少ない","良い","いい","よい","ない","新しい","古い","高い","安い","長い","短い"
+      "大きい","小さい","多い","少ない","良い","いい","よい","ない","新しい","古い","高い","安い","長い","短い",
+      "私たち","あなた","彼","彼女","これ","それ","あれ","ここ","そこ","どこ","こちら","そちら","ため","です","ます"
     ]);
 
     const NEGATIVE_ADVERBS = new Set([
@@ -4757,6 +4973,7 @@ const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
     // Giữ nguyên dấu tiếng Việt để so khớp đồng nghĩa chính xác (tránh nhầm cháy/chạy, ngày/ngay)
     function meaningPartsAccented(meaning) {
       return String(meaning || "")
+        .replace(/^[\p{Lu}\s]+[-–:]\s*/u, "")
         .normalize("NFKC")
         .toLowerCase()
         .replace(/[（(][^）)]*[）)]/g, "")
@@ -4783,8 +5000,8 @@ const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
       if (/(?:tự\s*động|tu\s*dong|\bvi\b|自動)/i.test(t)) return "V-vi";
       if (/(?:tha\s*động|tha\s*dong|\bvt\b|他動)/i.test(t)) return "V-vt";
       if (/(?:\bv\d|\bv-|\bvs\b|\(v\b|động\s*từ|dong\s*tu|動)/i.test(t)) return "V";
-      if (/(?:a-?i|i-?adj|adj-?i|tính\s*từ\s*i|い形|\(い\))/i.test(t)) return "Ai";
-      if (/(?:a-?na|na-?adj|adj-?na|\(na\)|tính\s*từ\s*na|な形|\(な\))/i.test(t)) return "Ana";
+      if (/(?:a-?i|aい|i-?adj|adj-?i|tính\s*từ\s*i|い形|\(い\))/i.test(t)) return "Ai";
+      if (/(?:a-?na|aな|na-?adj|adj-?na|\bna\b|tính\s*từ\s*na|な形|\(な\))/i.test(t)) return "Ana";
       if (/(?:\badj\b|tính\s*từ|tinh\s*tu|形)/i.test(t)) return "Adj";
       if (/(?:\bn\b|\(n\)|danh\s*từ|danh\s*tu|名)/i.test(t)) return "N";
       return "other";
@@ -4801,18 +5018,13 @@ const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
     function findWholeTokenRange(sentenceText, term) {
       if (!term || !sentenceText.includes(term)) return null;
       if (jaWordSegmenter) {
-        const segs = [...jaWordSegmenter.segment(sentenceText)];
-        for (let i = 0; i < segs.length; i++) {
-          if (segs[i].segment === term) {
-            return { start: segs[i].index, end: segs[i].index + term.length };
-          }
-          let acc = "";
-          for (let j = i; j < segs.length && acc.length < term.length; j++) {
-            acc += segs[j].segment;
-            if (acc === term) {
-              return { start: segs[i].index, end: segs[i].index + term.length };
-            }
-          }
+        if (!quizTokenBounds.has(sentenceText)) {
+          if (quizTokenBounds.size >= 512) quizTokenBounds.delete(quizTokenBounds.keys().next().value);
+          quizTokenBounds.set(sentenceText, new Set([sentenceText.length, ...Array.from(jaWordSegmenter.segment(sentenceText), (s) => s.index)]));
+        }
+        const bounds = quizTokenBounds.get(sentenceText);
+        for (let pos = sentenceText.indexOf(term); pos >= 0; pos = sentenceText.indexOf(term, pos + 1)) {
+          if (bounds.has(pos) && bounds.has(pos + term.length)) return { start: pos, end: pos + term.length };
         }
         return null;
       }
@@ -4844,7 +5056,6 @@ const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
       じゃ:"ざ",じゅ:"ず",じょ:"ぞ", びゃ:"ば",びゅ:"ぶ",びょ:"ぼ",
       ぴゃ:"ぱ",ぴゅ:"ぷ",ぴょ:"ぽ"
     };
-    const YOON_SHRINK = Object.fromEntries(Object.entries(YOON_EXPAND).map(([k, v]) => [v, k]));
 
     function extractOkurigana(text) {
       const m = String(text || "").match(/[\u3041-\u3096]+$/);
@@ -4871,7 +5082,7 @@ const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
         const ch = stem[i];
         if ((ch === "う" || ch === "い" || ch === "ー") && i > 0) {
           buckets.longVowel.push(stem.slice(0, i) + stem.slice(i + 1) + okuri);
-        } else if (/[おうくすつぬふむゆるぐずづぶぷこそとのほもよろごぞどぼぽょゅ]/.test(ch) && stem[i + 1] !== "う") {
+        } else if (/[おこそとのほもよろごぞどぼぽょ]/.test(ch) && stem[i + 1] !== "う") {
           buckets.longVowel.push(stem.slice(0, i + 1) + "う" + stem.slice(i + 1) + okuri);
         } else if (/[えけせてねへめれげぜでべぺ]/.test(ch) && stem[i + 1] !== "い") {
           buckets.longVowel.push(stem.slice(0, i + 1) + "い" + stem.slice(i + 1) + okuri);
@@ -4904,18 +5115,21 @@ const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
         }
       }
       for (let i = 0; i < stem.length; i++) {
-        if (YOON_SHRINK[stem[i]] && !/[ゃゅょ]/.test(stem[i + 1] || "")) {
-          buckets.yoon.push(stem.slice(0, i) + YOON_SHRINK[stem[i]] + stem.slice(i + 1) + okuri);
+        for (const [contracted, plain] of Object.entries(YOON_EXPAND)) {
+          if (plain === stem[i] && !/[ゃゅょ]/.test(stem[i + 1] || "")) {
+            buckets.yoon.push(stem.slice(0, i) + contracted + stem.slice(i + 1) + okuri);
+          }
         }
       }
 
       const normTarget = normJapanese(kana);
       const picked = [];
+      const validReadings = getQuizLexicon().readings.get(normJapanese(kanji)) || new Set();
       const seen = new Set([normTarget]);
       const tryPick = (arr) => {
         for (const cand of shuffle(arr)) {
           const n = normJapanese(cand);
-          if (!n || seen.has(n) || n.length < 2) continue;
+          if (!n || seen.has(n) || validReadings.has(n) || n.length < 2) continue;
           seen.add(n);
           picked.push(cand);
           return true;
@@ -4923,19 +5137,19 @@ const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
         return false;
       };
 
-      const orderKeys = shuffle(["longVowel", "dakuten", "sokuon", "yoon"]);
+      const orderKeys = ["longVowel", "dakuten", "sokuon", "yoon"];
       for (const k of orderKeys) {
-        if (picked.length < 3) tryPick(buckets[k]);
+        tryPick(buckets[k]);
       }
       const allLeft = shuffle([...buckets.longVowel, ...buckets.dakuten, ...buckets.sokuon, ...buckets.yoon]);
       for (const cand of allLeft) {
-        if (picked.length >= 3) break;
+        if (picked.length >= 12) break;
         const n = normJapanese(cand);
-        if (!n || seen.has(n) || n.length < 2) continue;
+        if (!n || seen.has(n) || validReadings.has(n) || n.length < 2) continue;
         seen.add(n);
         picked.push(cand);
       }
-      return picked.slice(0, 3);
+      return picked;
     }
 
     // --- 0C. Chấm điểm nhiễu Hiragana -> Kanji chuẩn JLPT (Mondai 2) ---
@@ -4962,9 +5176,11 @@ const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
       const tKana = normJapanese(target.kana);
       const cKana = normJapanese(cand.kana);
       if (tKana && cKana) {
+        score += Math.max(0, 12 - quizDistance(tKana, cKana) * 4);
         if (tKana[0] === cKana[0] || tKana.slice(-1) === cKana.slice(-1)) score += 2;
         if (Math.abs(tKana.length - cKana.length) <= 1) score += 1;
       }
+      score += Math.max(0, 12 - quizDistance(tKanji, cKanji) * 6);
       return score;
     }
 
@@ -5020,48 +5236,72 @@ const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
       return best;
     }
 
-    // --- 1. Đục lỗ Từ vựng (chặn từ N5, ưu tiên khớp trọn ranh giới token để không lệch thể chia) ---
-    function matchWordInSentence(sentenceText, word) {
-      const k = String(word.kanji || "").trim();
-      if (!k || CLOZE_STOPWORDS.has(k) || CLOZE_STOPWORDS.has(String(word.kana || "").trim())) return null;
-      const range = findWholeTokenRange(sentenceText, k);
-      if (range) return { matchedText: k, range, priority: 3 };
-      return null;
-    }
-
+    // --- 1. Đục lỗ: ưu tiên từ cùng trang/bài, lặp trong cặp ví dụ và ít phổ biến ở các bài khác. ---
     function findClozeTarget(item) {
       if (clozeCache.has(item)) return clozeCache.get(item);
+      const hits = quizMatches(String(item.kanji || "")).filter(({ word, matchedText }) => matchedText.length >= 2 &&
+        !CLOZE_STOPWORDS.has(matchedText) && !CLOZE_STOPWORDS.has(word.kanji) && !CLOZE_STOPWORDS.has(word.kana));
+      const result = selectClozeTarget(item, hits);
+      clozeCache.set(item, result);
+      return result;
+    }
+    function selectClozeTarget(item, hits) {
       const sentenceText = String(item.kanji || "");
-      const normName = (s) => String(s || "").normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
-      const targetSetName = normName(item.setName);
+      const index = getQuizLexicon(), scope = quizScope(item.setName), lesson = scope.replace(/p\d+$/, "");
+      const pageKeys = index.scopes.get(scope) || new Set();
+      const lessonKeys = new Set([...index.scopes].filter(([s]) => s.replace(/p\d+$/, "") === lesson).flatMap(([, keys]) => [...keys]));
+      const examples = index.examples.get(scope) || [];
+      const position = examples.findIndex((w) => w === item || w.kanji === sentenceText);
+      const neighbors = position < 0 ? [] : [examples[position - 1], examples[position + 1]].filter(Boolean);
+      for (const hit of hits) {
+        const key = wordKey(hit.word), sourceCount = index.sources.get(key)?.size || 1;
+        hit.score = (pageKeys.has(key) ? 30 : lessonKeys.has(key) ? 16 : 0)
+          + neighbors.filter((w) => findWholeTokenRange(w.kanji, hit.matchedText)).length * 14
+          + Math.min(4, hit.matchedText.length) + Math.min(2, countKanjiChars(hit.matchedText))
+          - Math.min(18, Math.log2(sourceCount) * 5);
+        if (normalizeWordTypeGroup(hit.word.type) === "other") hit.score -= 4;
+      }
+      hits.sort((a, b) => b.score - a.score || a.range.start - b.range.start);
+      const best = hits[0];
+      return best ? { ...best, targetWord: best.word,
+        sameSetWords: [...(pageKeys.size ? pageKeys : lessonKeys)].map((key) => index.byKey.get(key)).filter(Boolean),
+        blankedSentence: blankAtRange(sentenceText, best.range) } : null;
+    }
 
-      const pickBest = (words, minLen = 2, preferHan = true) => {
-        const hits = [];
-        for (const w of words) {
-          const k = String(w.kanji || "").trim();
-          if (k.length < minLen || CLOZE_STOPWORDS.has(k)) continue;
-          const hit = matchWordInSentence(sentenceText, w);
-          if (hit) hits.push({ word: w, ...hit });
+    function buildVocabClozeChoices(item, cloze, adverbOnly = false) {
+      const target = cloze.targetWord, group = normalizeWordTypeGroup(target.type);
+      const index = getQuizLexicon();
+      const label = (w) => {
+        const kanaForm = !/\p{Script=Han}/u.test(cloze.matchedText);
+        if (cloze.formKey) {
+          const surface = index.details.get(w)?.inflections.find((s) => s.key === cloze.formKey);
+          return surface ? (kanaForm ? surface.kana : surface.text) : "";
         }
-        if (!hits.length) return null;
-        hits.sort((a, b) => {
-          const aKanjiCnt = countKanjiChars(a.word.kanji);
-          const bKanjiCnt = countKanjiChars(b.word.kanji);
-          if (preferHan && (bKanjiCnt >= 2) !== (aKanjiCnt >= 2)) return (bKanjiCnt >= 2 ? 1 : 0) - (aKanjiCnt >= 2 ? 1 : 0);
-          return b.priority - a.priority || b.matchedText.length - a.matchedText.length;
-        });
-        return hits[0];
+        return (index.details.get(w)?.forms || quizForms(w)).find((s) => (!/\p{Script=Han}/u.test(s)) === kanaForm) || "";
       };
-
-      const samePage = VOCAB_SETS.find((s) => normName(s.name) === targetSetName);
-      let best = samePage ? pickBest(samePage.words || [], 2, true) : null;
-      if (!best) best = pickBest(VOCAB_SETS.flatMap((s) => s.words || []), 2, true);
-
-      const res = best
-        ? { targetWord: best.word, matchedText: best.matchedText, sameSetWords: samePage?.words || [], blankedSentence: blankAtRange(sentenceText, best.range) }
-        : null;
-      clozeCache.set(item, res);
-      return res;
+      const correct = cloze.matchedText, local = new Set((cloze.sameSetWords || []).map(wordKey));
+      const tail = item.kanji.slice(cloze.range.end);
+      const needsSuru = /^(?:する|した|して|します|しない|され)/.test(tail) && !group.startsWith("V");
+      const targetNegative = NEGATIVE_ADVERBS.has(cleanAdvTerm(target.kana)) || NEGATIVE_ADVERBS.has(cleanAdvTerm(target.kanji));
+      const candidates = [];
+      const pool = adverbOnly ? getAllAdverbVocab() : (index.groups.get(group) || []);
+      for (const word of pool) {
+        const option = label(word), meta = index.details.get(word), candidateGroup = meta?.group || normalizeWordTypeGroup(word.type);
+        if (!option || wordKey(word) === wordKey(target) || (meta?.kana || normJapanese(word.kana)) === normJapanese(target.kana) ||
+            CLOZE_STOPWORDS.has(option) || quizMeaningsOverlap(target, word)) continue;
+        if (!isCompatibleTypeGroup(group, candidateGroup, true)) continue;
+        if (group.startsWith("V") && !cloze.formKey && extractOkurigana(target.kanji) !== extractOkurigana(word.kanji)) continue;
+        if (needsSuru && !/(?:する|N\s*[/・]\s*V)/i.test(word.type || "")) continue;
+        if (adverbOnly && targetNegative && (NEGATIVE_ADVERBS.has(cleanAdvTerm(word.kana)) || NEGATIVE_ADVERBS.has(cleanAdvTerm(word.kanji)))) continue;
+        if (quizObservedAlternative(item.kanji, cloze.range, option)) continue;
+        let score = (local.has(wordKey(word)) ? 6 : 0) + Math.max(0, 4 - Math.abs(option.length - correct.length));
+        if (countKanjiChars(option) === countKanjiChars(correct)) score += 2;
+        if (adverbOnly && advShapeGroup(word) === advShapeGroup(target)) score += 5;
+        score += Math.max(0, 4 - quizDistance(target.kana, word.kana));
+        candidates.push({ label: option, word, score, kana: cloze.formKey ? meta.inflections.find((s) => s.key === cloze.formKey)?.kana : word.kana });
+      }
+      const wrong = pickQuizDistractors(candidates, correct);
+      return wrong.length === 3 ? shuffle([{ label: correct, word: target, kana: cloze.formKana || target.kana, isCorrect: true }, ...wrong]) : null;
     }
 
     // --- 2. Đục lỗ Phó từ (Adv) & Tượng thanh / Tượng hình (loại danh từ Katakana, mở rộng phủ định) ---
@@ -5135,34 +5375,11 @@ const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
       return cachedGrammarExamples;
     }
 
-    function sentenceHasWholeToken(sentenceText, term) {
-      return isWholeTokenInSentence(sentenceText, term);
-    }
-
     function findAdvClozeTarget(item) {
       if (advClozeCache.has(item)) return advClozeCache.get(item);
       const sentenceText = String(item.kanji || "");
-      const hits = [];
-      for (const word of getAllAdverbVocab()) {
-        const kForm = cleanAdvTerm(word.kanji);
-        const hForm = cleanAdvTerm(word.kana);
-        let matchedText = "";
-        let range = null;
-        if (kForm && kForm.length >= 2) {
-          range = findWholeTokenRange(sentenceText, kForm);
-          if (range) matchedText = kForm;
-        }
-        if (!range && hForm && hForm.length >= 2) {
-          range = findWholeTokenRange(sentenceText, hForm);
-          if (range) matchedText = hForm;
-        }
-        if (matchedText && range) {
-          hits.push({ targetWord: word, matchedText, range, isKanaForm: !/\p{Script=Han}/u.test(matchedText) });
-        }
-      }
-      hits.sort((a, b) => b.matchedText.length - a.matchedText.length);
-      const best = hits[0];
-      const res = best ? { ...best, blankedSentence: blankAtRange(sentenceText, best.range) } : null;
+      const hits = quizMatches(sentenceText).filter(({ word, matchedText }) => matchedText.length >= 2 && isAdverbWord(word));
+      const res = selectClozeTarget(item, hits);
       advClozeCache.set(item, res);
       return res;
     }
@@ -5183,12 +5400,8 @@ const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
     function findGrammarClozeTarget(item) {
       if (gramClozeCache.has(item)) return gramClozeCache.get(item);
       const sentenceText = String(item.kanji || "");
-      const core = extractGrammarCore(item.structure);
-      if (!core || core.length < 2) {
-        gramClozeCache.set(item, null);
-        return null;
-      }
-      const range = findWholeTokenRange(sentenceText, core);
+      const core = grammarCoreCandidates(item.structure).find((part) => findWholeTokenRange(sentenceText, part));
+      const range = core ? findWholeTokenRange(sentenceText, core) : null;
       if (!range) {
         gramClozeCache.set(item, null);
         return null;
@@ -5215,14 +5428,12 @@ const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
     const ATTACH_NEXT = new Set(["お","ご","「","『","（","(","第","約","毎"]);
 
     function extractGrammarCore(structure) {
-      const cleaned = String(structure || "")
-        .normalize("NFKC")
-        .replace(/[A-Za-z0-9＋+～〜~・／\/（）()\[\]\s]/g, " ")
-        .trim()
-        .split(/\s+/)
-        .filter((part) => /[\u3040-\u30ff\p{Script=Han}]/u.test(part) && part.length >= 2);
-      cleaned.sort((a, b) => b.length - a.length);
-      return cleaned[0] || "";
+      return grammarCoreCandidates(structure)[0] || "";
+    }
+    function grammarCoreCandidates(structure) {
+      const text = String(structure || "").normalize("NFKC").replace(/[（(][^）)]*[）)]/g, "");
+      return [...new Set(text.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]+/gu) || [])]
+        .filter((part) => part.length >= 2).sort((a, b) => b.length - a.length);
     }
 
     function segmentBunsetsu(sentence) {
@@ -5589,54 +5800,48 @@ const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
       if (quizMode === "kanji-kana") {
         if (!hasDistinctKanjiForm(item)) return buildKanaOnlyQuizData(item);
         const targetKana = normJapanese(item.kana);
-        const generated = generateKanaDistractors(item.kana, item.kanji);
-        const seen = new Set([targetKana]);
-        const choices = [{ label: item.kana, isCorrect: true }];
-        for (const d of generated) {
-          const k = normJapanese(d);
-          if (seen.has(k)) continue;
-          seen.add(k);
-          choices.push({ label: d, isCorrect: false });
-          if (choices.length === 4) break;
+        if (!/^[\p{Script=Hiragana}\p{Script=Katakana}ー]+$/u.test(targetKana)) return null;
+        const validReadings = getQuizLexicon().readings.get(normJapanese(item.kanji));
+        const okuri = extractOkurigana(item.kanji);
+        const candidates = generateKanaDistractors(item.kana, item.kanji)
+          .map((label) => ({ label, score: 12 - quizDistance(targetKana, label) * 2 }));
+        for (const word of getQuizLexicon().words) {
+          const kana = normJapanese(word.kana);
+          if (!/^[\p{Script=Hiragana}\p{Script=Katakana}ー]+$/u.test(kana) || validReadings?.has(kana) || Math.abs(kana.length - targetKana.length) > 1 ||
+              (okuri && !kana.endsWith(okuri))) continue;
+          const distance = quizDistance(targetKana, kana);
+          if (distance > 2) continue;
+          candidates.push({ label: word.kana, score: 14 - distance * 3 });
         }
-        if (choices.length < 4) {
-          const tOkuri = extractOkurigana(item.kanji);
-          const pool = getAllWords().filter((w) => w.kana && normJapanese(w.kana) !== targetKana);
-          const sameOkuri = tOkuri ? shuffle(pool.filter((w) => w.kana.endsWith(tOkuri))) : [];
-          const sameLen = shuffle(pool.filter((w) => w.kana.length === item.kana.length));
-          const others = shuffle(pool.filter((w) => w.kana.length !== item.kana.length));
-          for (const w of [...sameOkuri, ...sameLen, ...others]) {
-            const k = normJapanese(w.kana);
-            if (seen.has(k)) continue;
-            seen.add(k);
-            choices.push({ label: w.kana, isCorrect: false });
-            if (choices.length === 4) break;
-          }
-        }
-        return { prompt: item.kanji, isSentence: false, choices: shuffle(choices) };
+        const wrong = pickQuizDistractors(candidates, item.kana);
+        if (wrong.length !== 3) return null;
+        const context = quizContext(item);
+        return { prompt: context?.text || item.kanji, underline: context ? item.kanji : "", isSentence: Boolean(context),
+          choices: shuffle([{ label: item.kana, isCorrect: true }, ...wrong]) };
       }
 
       if (quizMode === "kana-kanji") {
         if (!hasDistinctKanjiForm(item)) return buildKanaOnlyQuizData(item);
         const targetKana = normJapanese(item.kana);
         const targetKanji = normJapanese(item.kanji);
-        const pool = getAllWords().filter(
-          (w) => /\p{Script=Han}/u.test(w.kanji || "") && normJapanese(w.kana) !== targetKana && normJapanese(w.kanji) !== targetKanji
-        );
-        const scored = pool
-          .map((w) => ({ w, sc: scoreKanjiDistractor(item, w) }))
-          .sort((a, b) => b.sc - a.sc);
-        const topPool = [...shuffle(scored.slice(0, 10)), ...shuffle(scored.slice(10, 40))];
-        const seen = new Set([targetKanji]);
-        const choices = [{ label: item.kanji, isCorrect: true }];
-        for (const { w } of topPool) {
-          const k = normJapanese(w.kanji);
-          if (seen.has(k)) continue;
-          seen.add(k);
-          choices.push({ label: w.kanji, isCorrect: false });
-          if (choices.length === 4) break;
+        if (!/^[\p{Script=Hiragana}\p{Script=Katakana}ー]+$/u.test(targetKana) || !quizForms(item).includes(item.kanji)) return null;
+        const context = quizContext(item), candidates = [];
+        for (const word of getQuizLexicon().words) {
+          if (!hasDistinctKanjiForm(word) || !getQuizLexicon().details.get(word).forms.includes(word.kanji) || normJapanese(word.kanji) === targetKanji ||
+              countKanjiChars(word.kanji) !== countKanjiChars(item.kanji) ||
+              extractOkurigana(word.kanji) !== extractOkurigana(item.kanji)) continue;
+          const homophone = normJapanese(word.kana) === targetKana;
+          // Đồng âm chỉ hỏi trong câu; loại biến thể gần nghĩa và cách thay đã thấy trong dữ liệu.
+          if (homophone && (!context || quizMeaningsOverlap(item, word) || quizObservedAlternative(context.text, context.range, word.kanji))) continue;
+          const shared = [...item.kanji].some((ch) => /\p{Script=Han}/u.test(ch) && word.kanji.includes(ch));
+          if (!homophone && !shared && quizDistance(item.kana, word.kana) > 2) continue;
+          candidates.push({ label: word.kanji, score: scoreKanjiDistractor(item, word) + (homophone ? 12 : 0) });
         }
-        return { prompt: item.kana, isSentence: false, choices: shuffle(choices) };
+        const wrong = pickQuizDistractors(candidates, item.kanji);
+        if (wrong.length !== 3) return null;
+        const prompt = context ? context.text.slice(0, context.range.start) + item.kana + context.text.slice(context.range.end) : item.kana;
+        return { prompt, underline: context ? item.kana : "", isSentence: Boolean(context),
+          choices: shuffle([{ label: item.kanji, isCorrect: true }, ...wrong]) };
       }
 
       if (quizMode === "vocab-vi") {
@@ -5721,29 +5926,28 @@ const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
         const allPatterns = removeDuplicateWords(
           GRAMMAR_SETS.flatMap((s) => (s.words || []).filter((w) => w.direction === "recall"))
         )
-          .map((w) => ({
-            core: extractGrammarCore(w.structure),
+          .flatMap((w) => grammarCoreCandidates(w.structure)
+            .filter((core) => /\p{Script=Hiragana}/u.test(core) && (w.grammarExamples || []).some((example) => findWholeTokenRange(example.kanji || "", core)))
+            .map((core) => ({
+            core,
             connType: inferGrammarConnectionType(w.structure),
             meaning: w.meaning,
-          }))
-          .filter((w) => w.core && w.core.length >= 2 && w.core !== targetCore && !hasSharedMeaning({ meaning: item.grammarMeaning }, w));
-
-        const sameConnAndEnd = shuffle(allPatterns.filter((p) => cloze.connType !== "any" && p.connType === cloze.connType && p.core.slice(-1) === targetCore.slice(-1)));
-        const sameConn = shuffle(allPatterns.filter((p) => cloze.connType !== "any" && p.connType === cloze.connType));
-        const sameEnd = shuffle(allPatterns.filter((p) => p.core.slice(-1) === targetCore.slice(-1)));
-        const others = shuffle(allPatterns);
-        const seen = new Set([targetCore]);
+          })))
+          .filter((w) => !grammarCoreCandidates(item.structure).includes(w.core) &&
+            !quizMeaningsOverlap({ meaning: item.grammarMeaning }, w) &&
+            (cloze.connType === "any" || w.connType === cloze.connType) &&
+            !quizObservedAlternative(item.kanji, findWholeTokenRange(item.kanji, targetCore), w.core));
+        const wrong = pickQuizDistractors(allPatterns.map((p) => ({
+          label: p.core, meaning: p.meaning,
+          score: (p.connType === cloze.connType ? 6 : 0) + (p.core.slice(-1) === targetCore.slice(-1) ? 3 : 0)
+            + Math.max(0, 6 - quizDistance(targetCore, p.core) * 2),
+        })), targetCore);
+        if (wrong.length !== 3) return null;
         const choices = [{
           label: targetCore,
           isCorrect: true,
           meaning: item.grammarMeaning || item.meaning || "",
-        }];
-        for (const p of [...sameConnAndEnd, ...sameConn, ...sameEnd, ...others]) {
-          if (seen.has(p.core)) continue;
-          seen.add(p.core);
-          choices.push({ label: p.core, isCorrect: false, meaning: p.meaning || "" });
-          if (choices.length === 4) break;
-        }
+        }, ...wrong];
         return { prompt: cloze.blankedSentence, isSentence: true, choices: shuffle(choices) };
       }
 
@@ -5767,67 +5971,15 @@ const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
       if (quizMode === "vocab-cloze") {
         const cloze = findClozeTarget(item);
         if (!cloze) return null;
-        const target = cloze.targetWord;
-        const tGroup = normalizeWordTypeGroup(target.type);
-        const allVocab = removeDuplicateWords(VOCAB_SETS.flatMap((s) => s.words || []));
-        // Lọc chặn từ đồng nghĩa và ưu tiên CỨNG cùng từ loại
-        const basePool = allVocab.filter(
-          (w) => w.kanji && w.kanji !== target.kanji && !CLOZE_STOPWORDS.has(w.kanji) && !hasSharedMeaning(target, w)
-        );
-        const sameTypePool = tGroup !== "other"
-          ? basePool.filter((w) => isCompatibleTypeGroup(tGroup, normalizeWordTypeGroup(w.type)))
-          : basePool;
-        const fallbackPool = sameTypePool.length >= 6 ? sameTypePool : basePool;
-
-        const sameSetSet = new Set((cloze.sameSetWords || []).map((w) => w.kanji));
-        const tKanjiChars = new Set(String(target.kanji || "").match(/\p{Script=Han}/gu) || []);
-        const scored = fallbackPool.map((w) => {
-          let sc = 0;
-          if (sameSetSet.has(w.kanji)) sc += 5;
-          if ((String(w.kanji || "").match(/\p{Script=Han}/gu) || []).some((ch) => tKanjiChars.has(ch))) sc += 4;
-          if (countKanjiChars(w.kanji) === countKanjiChars(target.kanji)) sc += 2;
-          return { w, sc };
-        }).sort((a, b) => b.sc - a.sc);
-        const topPool = [...shuffle(scored.slice(0, 12)), ...shuffle(scored.slice(12, 40))];
-        const seen = new Set([target.kanji]);
-        const choices = [{ label: target.kanji, isCorrect: true, word: target }];
-        for (const { w } of topPool) {
-          if (seen.has(w.kanji)) continue;
-          seen.add(w.kanji);
-          choices.push({ label: w.kanji, isCorrect: false, word: w });
-          if (choices.length === 4) break;
-        }
-        return { prompt: cloze.blankedSentence, isSentence: true, targetWord: target, choices: shuffle(choices) };
+        const choices = buildVocabClozeChoices(item, cloze);
+        return choices ? { prompt: cloze.blankedSentence, isSentence: true, targetWord: cloze.targetWord, choices } : null;
       }
 
       if (quizMode === "adv-cloze") {
         const cloze = findAdvClozeTarget(item);
         if (!cloze) return null;
-        const target = cloze.targetWord;
-        const targetShape = advShapeGroup(target);
-        const negSentence = isNegativeSentence(item.kanji);
-        const pickLabel = (w) =>
-          cloze.isKanaForm ? cleanAdvTerm(w.kana || w.kanji) : cleanAdvTerm(w.kanji || w.kana);
-        const correctLabel = pickLabel(target);
-        const advPool = getAllAdverbVocab().filter(
-          (w) => wordKey(w) !== wordKey(target) && pickLabel(w) && pickLabel(w) !== correctLabel && !hasSharedMeaning(target, w)
-        );
-        // Nếu câu phủ định, tối đa lấy 1 phó từ phủ định làm nhiễu để tránh 2 đáp án cùng hợp nghĩa
-        const isNegAdv = (w) => NEGATIVE_ADVERBS.has(cleanAdvTerm(w.kana)) || NEGATIVE_ADVERBS.has(cleanAdvTerm(w.kanji));
-        const negMatches = negSentence ? shuffle(advPool.filter(isNegAdv)).slice(0, 1) : [];
-        const nonNegPool = negSentence ? advPool.filter((w) => !isNegAdv(w)) : advPool;
-        const sameShape = shuffle(nonNegPool.filter((w) => advShapeGroup(w) === targetShape));
-        const otherShape = shuffle(nonNegPool.filter((w) => advShapeGroup(w) !== targetShape));
-        const seenLabels = new Set([correctLabel]);
-        const choices = [{ label: correctLabel, isCorrect: true, word: target }];
-        for (const w of [...negMatches, ...sameShape, ...otherShape]) {
-          const label = pickLabel(w);
-          if (seenLabels.has(label)) continue;
-          seenLabels.add(label);
-          choices.push({ label, isCorrect: false, word: w });
-          if (choices.length === 4) break;
-        }
-        return { prompt: cloze.blankedSentence, isSentence: true, targetWord: target, choices: shuffle(choices) };
+        const choices = buildVocabClozeChoices(item, cloze, true);
+        return choices ? { prompt: cloze.blankedSentence, isSentence: true, targetWord: cloze.targetWord, choices } : null;
       }
       return null;
     }
@@ -5860,7 +6012,7 @@ const REMEMBER_WORDS_KEY = "japanesePersonalRememberWords_v1";
         }
         const optionLabel = String(option.label || "").trim();
         const rawReading = String(
-          option.word?.kana || option.kana || (!/\p{Script=Han}/u.test(optionLabel) ? optionLabel : ""),
+          option.kana || option.word?.kana || (!/\p{Script=Han}/u.test(optionLabel) ? optionLabel : ""),
         ).trim();
         const hiraganaReading = rawReading.replace(/[\u30A1-\u30F6]/g, (ch) =>
           String.fromCharCode(ch.charCodeAt(0) - 0x60));

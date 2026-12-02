@@ -235,7 +235,7 @@ const VOCAB_DATA_FILES = [
 "c9bai1-tu-vung.js",
 "c9bai2-tu-vung.js",
 
-"n3-tu-vung-dong-nghia.js",
+// "n3-tu-vung-dong-nghia.js",
 "n3-pho-tu-tuong-thanh-tuong-hinh.js",
 "n3-tu-vung-katakana.js",
   // Bài tập về nhà - Bài 12 (để cuối cùng)
