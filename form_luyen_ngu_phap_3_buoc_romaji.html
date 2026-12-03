@@ -3695,6 +3695,8 @@
     .lookup-dialog button,
     .lookup-search input { font-size: 15px !important; }
     .practice-settings-heading h2 { font-size: 19px; }
+    .gungun-multiline, .kanji-display.gungun-multiline { white-space: pre-line; }
+    .type-display[hidden] { display: none !important; }
   </style>
 </head>
 
@@ -3790,11 +3792,26 @@
         <button type="button" class="mode-btn" data-quiz-mode="gram-vi-pattern">
           Ngữ pháp: Nghĩa → Mẫu
         </button>
+        <button type="button" class="mode-btn" data-quiz-mode="gungun-pattern-vi">
+          Gungun 157 theo nhóm: Mẫu → Nghĩa
+        </button>
+        <button type="button" class="mode-btn" data-quiz-mode="gungun-vi-pattern">
+          Gungun 157 theo nhóm: Nghĩa → Mẫu
+        </button>
+        <button type="button" class="mode-btn" data-quiz-mode="gungun-pattern-connection">
+          Gungun 157 theo nhóm: Mẫu → Cách nối
+        </button>
         <button type="button" class="mode-btn" data-quiz-mode="vocab-synonym">
           Đồng nghĩa JLPT (Mondai 4)
         </button>
         <button type="button" class="mode-btn" data-quiz-mode="gram-cloze">
           Đục lỗ Ngữ pháp
+        </button>
+        <button type="button" class="mode-btn" data-quiz-mode="gram-example-form">
+          Câu ví dụ: Chia thể / Cách nối
+        </button>
+        <button type="button" class="mode-btn" data-quiz-mode="gram-example-pattern">
+          Câu ví dụ: Chọn ngữ pháp
         </button>
         <button type="button" class="mode-btn" data-quiz-mode="gram-star">
           Sắp xếp câu ★
@@ -4188,10 +4205,17 @@
           structure: pattern,
           grammarMeaning: grammar.meaning,
           grammarNote: grammarUsage,
+          grammarConnections: grammar.connections || [],
           contentId: `${set.name}-${grammarIndex}-${exampleIndex}`,
         }));
         return [...recallItem, ...sentenceItems];
       }),
+    }));
+    const GUNGUN_GRAMMAR_SETS = window.GUNGUN_N3_PRACTICE?.sets || [];
+    const GRAMMAR_EXAMPLE_SETS = GRAMMAR_SETS.map(set => ({
+      name: set.name,
+      words: set.words.filter(item => item.direction !== "recall")
+        .map(item => ({ ...item, grammarExample: true })),
     }));
     const BOOK_QUIZ_SETS = (window.BOOK_QUIZ_SETS || []).map((set) => ({
       name: set.name,
@@ -4218,7 +4242,9 @@
     const QUIZ_MODE_KEY = "japaneseQuizActiveQuizMode_v1";
     const VALID_QUIZ_MODES = new Set([
       "kanji-kana", "kana-kanji", "vocab-vi", "vi-vocab", "vocab-synonym",
-      "vocab-cloze", "adv-cloze", "gram-cloze", "gram-pattern-vi", "gram-vi-pattern", "gram-star", "book-quiz"
+      "vocab-cloze", "adv-cloze", "gram-cloze", "gram-pattern-vi", "gram-vi-pattern", "gram-star", "book-quiz",
+      "gungun-pattern-vi", "gungun-vi-pattern", "gungun-pattern-connection",
+      "gram-example-form", "gram-example-pattern"
     ]);
     const KEEP_ORDER_BOOK_KEY = "japaneseQuizKeepOrder_book_v1";
     const KEEP_ORDER_OTHER_KEY = "japaneseQuizKeepOrder_other_v1";
@@ -4231,6 +4257,8 @@
     const savedQuizMode = localStorage.getItem(QUIZ_MODE_KEY);
     let quizMode = VALID_QUIZ_MODES.has(savedQuizMode) ? savedQuizMode : "kanji-kana";
     function getQuizDatasetGroup(qMode = quizMode) {
+      if (qMode.startsWith("gram-example-")) return "grammar-examples";
+      if (qMode.startsWith("gungun-")) return "gungun-grammar";
       if (qMode === "book-quiz") return "book-quiz";
       if (["kanji-kana", "kana-kanji", "vocab-vi", "vi-vocab", "vocab-synonym"].includes(qMode)) return "vocab";
       if (qMode === "vocab-cloze") return "sentence";
@@ -4240,6 +4268,8 @@
 
     function getQuizContentSets(qMode = quizMode) {
       const group = getQuizDatasetGroup(qMode);
+      if (group === "gungun-grammar") return GUNGUN_GRAMMAR_SETS;
+      if (group === "grammar-examples") return GRAMMAR_EXAMPLE_SETS;
       if (group === "book-quiz") return BOOK_QUIZ_SETS;
       if (group === "vocab") return VOCAB_SETS;
       if (group === "sentence") return SENTENCE_SETS;
@@ -4335,7 +4365,8 @@
       return words.filter((word) => {
         const kanji = String(word.kanji || "").normalize("NFKC").trim();
         const kana = String(word.kana || "").normalize("NFKC").trim();
-        const key = `${kanji}\u0000${kana}`;
+        const key = word.grammarExample ? `example:${word.contentId}`
+          : word.groupedGrammarId ? `gungun:${word.groupedGrammarId}` : `${kanji}\u0000${kana}`;
 
         if (seen.has(key)) return false;
         seen.add(key);
@@ -5877,6 +5908,12 @@
 
     // --- 4. Tạo đề & chấm chung cho các chế độ 4 đáp án (thuật toán gài bẫy JLPT v5) ---
     function buildQuizData(item) {
+      if (quizMode.startsWith("gram-example-")) {
+        return window.GRAMMAR_EXAMPLE_PRACTICE?.buildQuestion(item, quizMode) || null;
+      }
+      if (quizMode.startsWith("gungun-") && item.groupedGrammar) {
+        return window.GUNGUN_N3_PRACTICE.buildQuestion(item.groupedGrammar, quizMode);
+      }
       if (quizMode === "book-quiz" && item.bookQuiz) {
         const q = item.bookQuiz;
         const choices = (q.choices || []).map((label, idx) => ({
@@ -6081,6 +6118,8 @@
       const panel = document.getElementById("clozeChoiceMeanings");
       const list = document.getElementById("clozeMeaningList");
       if (!panel || !list) return;
+      panel.querySelector("h3").textContent = options.some(option => option.explanation)
+        ? "Giải thích từng đáp án" : "Nghĩa của các đáp án";
       list.replaceChildren();
       options.forEach((option, index) => {
         const row = document.createElement("div");
@@ -6116,7 +6155,8 @@
 
         const meaning = document.createElement("div");
         meaning.className = "cloze-meaning-text";
-        meaning.textContent = option.word?.meaning || option.meaning || "Chưa có nghĩa trong dữ liệu";
+        meaning.textContent = option.explanation || option.word?.meaning || option.meaning || "Chưa có nghĩa trong dữ liệu";
+        meaning.classList.toggle("gungun-multiline", Boolean(option.explanation));
         row.append(word, meaning);
         list.appendChild(row);
       });
@@ -6131,6 +6171,7 @@
       if (meaningPanel) meaningPanel.hidden = true;
       if (meaningList) meaningList.replaceChildren();
       kanjiDisplay.classList.toggle("quiz-sentence-prompt", Boolean(data.isSentence));
+      kanjiDisplay.classList.toggle("gungun-multiline", Boolean(item.groupedGrammar || data.grammarExample));
       if (data.underline) setPromptWithUnderline(data.prompt, data.underline);
       else kanjiDisplay.textContent = data.prompt;
       quizChoices.replaceChildren();
@@ -6210,17 +6251,25 @@
       });
       if (!isCorrect) clickedBtn.classList.add("wrong");
 
-      if (quizMode === "vocab-cloze" || quizMode === "adv-cloze" || quizMode === "gram-cloze") {
+      if (quizMode === "vocab-cloze" || quizMode === "adv-cloze" || quizMode === "gram-cloze" || quizMode.startsWith("gram-example-")) {
         kanjiDisplay.textContent = item.kanji;
       }
 
       const labels = resultBox.querySelectorAll(".answer-grid dt");
       const answerValues = [ansWord, ansKana, ansRomaji, ansMeaning];
+      ansMeaning.classList.toggle("gungun-multiline", Boolean(item.groupedGrammar));
       labels.forEach((label, i) => {
         label.hidden = false;
         if (answerValues[i]) answerValues[i].hidden = false;
       });
-      if (quizMode === "book-quiz" && item.bookQuiz) {
+      if (quizMode.startsWith("gungun-") && item.groupedGrammar) {
+        const entry = item.groupedGrammar;
+        ["Cấu trúc", "Nghĩa", "Cách nối", "Ghi nhớ / Nguồn"].forEach((text, i) => { if (labels[i]) labels[i].textContent = text; });
+        ansWord.textContent = entry.pattern;
+        ansKana.textContent = entry.meaning;
+        ansRomaji.textContent = entry.connection;
+        ansMeaning.textContent = window.GUNGUN_N3_PRACTICE.details(entry);
+      } else if (quizMode === "book-quiz" && item.bookQuiz) {
         const q = item.bookQuiz;
         const correctChoice = q.choices?.[q.answerIndex] || "";
         ["Bài / Phần", "Câu hỏi", "Đáp án đúng", "Giải thích"].forEach((t, i) => { if (labels[i]) labels[i].textContent = t; });
@@ -6234,7 +6283,7 @@
         ansKana.textContent = item.grammarNote || "—";
         ansRomaji.textContent = item.grammarExamples?.[0]?.kanji || "—";
         ansMeaning.textContent = item.meaning || "";
-      } else if (quizMode === "vocab-cloze" || quizMode === "adv-cloze" || quizMode === "gram-cloze") {
+      } else if (quizMode === "vocab-cloze" || quizMode === "adv-cloze" || quizMode === "gram-cloze" || quizMode.startsWith("gram-example-")) {
         ["Câu Kanji", "Hiragana của câu", "Romaji của câu", "Nghĩa của câu"]
           .forEach((t, i) => { if (labels[i]) labels[i].textContent = t; });
         ansWord.textContent = item.kanji || "";
@@ -6766,7 +6815,7 @@
         if (quizMode === "gram-pattern-vi" || quizMode === "gram-vi-pattern") {
           return items.filter((item) => item.direction === "recall");
         }
-        if (quizMode === "gram-star" || quizMode === "gram-cloze") {
+        if (quizMode === "gram-star" || quizMode === "gram-cloze" || quizMode.startsWith("gram-example-")) {
           return items.filter((item) => item.direction !== "recall");
         }
       }
@@ -6777,7 +6826,7 @@
       if (contentType === "grammar" && grammarMode === "recall") return "mẫu";
       if (contentType === "quiz") {
         if (["kanji-kana", "kana-kanji", "vocab-vi", "vi-vocab", "vocab-synonym"].includes(quizMode)) return "từ";
-        if (quizMode === "gram-pattern-vi" || quizMode === "gram-vi-pattern") return "mẫu";
+        if (quizMode === "gram-pattern-vi" || quizMode === "gram-vi-pattern" || quizMode.startsWith("gungun-")) return "mẫu";
         return "câu";
       }
       return "câu";
@@ -6786,6 +6835,9 @@
     function filterItemsForCurrentMode(items) {
       const list = filterForGrammarMode(items);
       if (contentType !== "quiz") return list;
+      if (quizMode.startsWith("gram-example-")) {
+        return list.filter(item => window.GRAMMAR_EXAMPLE_PRACTICE?.canBuild(item, quizMode));
+      }
 
       if (quizMode === "kanji-kana" || quizMode === "kana-kanji") {
         // Lấy toàn bộ bộ từ: Kanji, từ thuần Hiragana và từ thuần Katakana.
@@ -6907,6 +6959,8 @@
     }
 
     function renderDayOptions() {
+      if (contentType === "quiz") document.querySelector(".day-picker-title").textContent = quizMode.startsWith("gungun-")
+        ? "Phạm vi bài / nhóm ngữ pháp Gungun" : "Phạm vi chương / bài";
       updateRememberBadge();
       const importantNoun = currentUnitLabel() === "từ" ? "Từ" : "Câu";
       modeImportantBtn.firstChild.textContent = `★ ${importantNoun} cần nhớ trong bài (`;
@@ -6929,9 +6983,9 @@
       const groups = new Map();
       CONTENT_SETS.forEach((vocabSet, setIndex) => {
         const isBookGrouped = contentType === "quiz" && quizMode === "book-quiz" && vocabSet.name.includes("·");
-        const groupName = isBookGrouped
+        const groupName = vocabSet.pickerGroup || (isBookGrouped
           ? vocabSet.name.split("·")[0].trim()
-          : vocabSet.name.replace(/\s+trang\s+\d+.*$/i, "").trim();
+          : vocabSet.name.replace(/\s+trang\s+\d+.*$/i, "").trim());
         const searchText = `${groupName} ${vocabSet.name}`.toLowerCase();
         if (daySearchQuery && !searchText.includes(daySearchQuery)) return;
         if (!groups.has(groupName)) groups.set(groupName, []);
@@ -6985,9 +7039,9 @@
         items.forEach(({ vocabSet, setIndex }) => {
           const isBookGrouped = contentType === "quiz" && quizMode === "book-quiz" && vocabSet.name.includes("·");
           const pageMatch = vocabSet.name.match(/trang\s+(\d+)/i);
-          const shortName = isBookGrouped
+          const shortName = vocabSet.shortName || (isBookGrouped
             ? vocabSet.name.split("·").slice(1).join("·").trim()
-            : pageMatch ? `Trang ${pageMatch[1]}` : vocabSet.name;
+            : pageMatch ? `Trang ${pageMatch[1]}` : vocabSet.name);
           itemList.appendChild(
             createDayOption(
               String(setIndex),
@@ -8140,6 +8194,7 @@ const isRecall = contentType === "grammar" && grammarMode === "recall" && item.d
             ? item.kana
             : item.kanji;
       typeDisplay.textContent = item.type;
+      typeDisplay.hidden = inAnyQuiz;
       vocabHints.hidden = contentType !== "vocab" || studyMode !== "recognize";
       vocabHintValue.hidden = true;
       vocabHintValue.textContent = "";
@@ -9084,11 +9139,11 @@ const isRecall = contentType === "grammar" && grammarMode === "recall" && item.d
       const qSec = document.createElement("span");
       qSec.textContent = entry.item.bookQuiz
         ? `${entry.item.setName || ""} · ${entry.item.bookQuiz.section || ""}`
-        : (entry.item.type || "");
+        : (entry.data.grammarExample ? "文法" : entry.item.type || "");
       qHead.append(qNum, qSec);
 
       const promptEl = document.createElement("div");
-      promptEl.className = "exam-q-prompt";
+      promptEl.className = "exam-q-prompt" + (entry.item.groupedGrammar || entry.data.grammarExample ? " gungun-multiline" : "");
       renderPromptWithUnderlineInto(promptEl, entry.data.prompt, entry.data.underline);
 
       const choicesWrap = document.createElement("div");
@@ -9260,7 +9315,7 @@ const isRecall = contentType === "grammar" && grammarMode === "recall" && item.d
           metaRow.textContent = `Câu ${origIdx + 1} · ${r.isCorrect ? "✓ Đúng" : "✕ Sai"}${r.entry.item.bookQuiz?.section ? " · " + r.entry.item.bookQuiz.section : ""}`;
 
           const promptDiv = document.createElement("div");
-          promptDiv.className = "exam-review-prompt";
+          promptDiv.className = "exam-review-prompt" + (r.entry.data.grammarExample ? " gungun-multiline" : "");
           renderPromptWithUnderlineInto(promptDiv, r.entry.data.prompt, r.entry.data.underline);
 
           const ansDiv = document.createElement("div");
@@ -9278,10 +9333,12 @@ const isRecall = contentType === "grammar" && grammarMode === "recall" && item.d
           }
 
           row.append(metaRow, promptDiv, ansDiv);
-          const expText = r.entry.item.bookQuiz?.explanation || r.entry.item.meaning || "";
+          const expText = r.entry.data.grammarExample ? r.entry.data.explanation : r.entry.item.groupedGrammar
+            ? window.GUNGUN_N3_PRACTICE.explanation(r.entry.item.groupedGrammar)
+            : r.entry.item.bookQuiz?.explanation || r.entry.item.meaning || "";
           if (expText) {
             const expDiv = document.createElement("div");
-            expDiv.className = "exam-review-exp";
+            expDiv.className = "exam-review-exp" + (r.entry.item.groupedGrammar || r.entry.data.grammarExample ? " gungun-multiline" : "");
             expDiv.textContent = expText;
             row.append(expDiv);
           }

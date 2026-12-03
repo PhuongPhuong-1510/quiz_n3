@@ -38,6 +38,13 @@ async function open(part = 'tuvung', seed = {}) {
       w.alert = message => { throw new Error('Unexpected alert: ' + message); };
       w.confirm = () => true;
       w.HTMLElement.prototype.scrollIntoView = () => {};
+      // jsdom chưa triển khai dialog; mô phỏng để kiểm tra luồng mở thiết lập / thi thử.
+      if (w.HTMLDialogElement && !w.HTMLDialogElement.prototype.showModal) {
+        w.HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open',''); };
+        w.HTMLDialogElement.prototype.close = function () {
+          this.removeAttribute('open'); this.dispatchEvent(new w.Event('close'));
+        };
+      }
     },
   });
   await new Promise(resolve => dom.window.addEventListener('load', resolve, { once: true }));

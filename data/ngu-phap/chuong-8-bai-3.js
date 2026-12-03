@@ -30,9 +30,9 @@ window.GRAMMAR_SETS.push({
       "examples": [
         {
           "direction": "ja-vi",
-          "kanji": "今日も寒いだが、明日からももっと寒くなっていくだろう。",
-          "hiragana": "きょうもさむいだが、あしたからももっとさむくなっていくだろう。",
-          "romaji": "kyou mo samui da ga, ashita kara mo motto samuku natte iku darou",
+          "kanji": "今日も寒いが、明日からももっと寒くなっていくだろう。",
+          "hiragana": "きょうもさむいが、あしたからももっとさむくなっていくだろう。",
+          "romaji": "kyou mo samui ga, ashita kara mo motto samuku natte iku darou",
           "meaning": "Hôm nay đã lạnh rồi, từ ngày mai trở đi chắc sẽ còn lạnh hơn nữa. (AI bổ sung dịch)"
         },
         {

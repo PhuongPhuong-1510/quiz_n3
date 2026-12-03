@@ -28,6 +28,10 @@ const GRAMMAR_DATA_FILES = [
   "chuong-9-bai-2.js",
 
   "mondai-4-nghe-hieu.js",
+  "gungun-n3-grammar-groups.js",
+  "gungun-n3-practice.js",
+  "grammar-example-slots.js",
+  "grammar-example-practice.js",
 ];
 
 GRAMMAR_DATA_FILES.forEach((fileName) => {
