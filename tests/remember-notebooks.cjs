@@ -231,4 +231,5 @@ async function main() {
   app.dom.window.close();
   console.log('PASS: lesson/section/quiz isolation, persistence, editing, deletion, import, duplicates, legacy transfer, quota rollback, concurrent writes, practice and Hiragana.');
 }
-main().catch(error => { console.error(error); process.exitCode = 1; });
+if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });
+module.exports = { open, chooseLesson, saveWord, changeSelect };

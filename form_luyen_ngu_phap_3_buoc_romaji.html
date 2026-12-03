@@ -484,6 +484,9 @@
       padding: 30px 10px;
     }
 
+    .done-screen .actions { flex-wrap: wrap; }
+    .done-screen .actions button { flex: 1 1 220px; white-space: normal; }
+
     .done-screen .big {
       font-family: "Shippori Mincho", serif;
       font-size: 42px;
@@ -4827,6 +4830,8 @@
 
     /* ---------- quiz state ---------- */
     let order = [];
+    // Giữ riêng lượt ban đầu vì order có thể được chèn thêm các lần hỏi lại câu sai.
+    let currentBatch = [];
     let idx = 0;
     let initialWordCount = 0;
     let correctCount = 0;
@@ -6599,7 +6604,7 @@
       if (mode === "skipped" || order.length === 0) return;
       const key = quizSessionKey();
       quizSessions.set(key, {
-        order: order.slice(), idx, initialWordCount, correctCount, wrongCount,
+        order: order.slice(), batch: currentBatch.slice(), idx, initialWordCount, correctCount, wrongCount,
         missed: missed.slice(), checked, lastAnswer,
         answeredWordKeys: new Set(answeredWordKeys),
         sessionMistakeKeys: new Set(sessionMistakeKeys), sessionComplete,
@@ -6609,6 +6614,7 @@
       const store = loadPersistedStore(SESSION_STORE_KEY);
       store[key] = {
         orderKeys: order.map(wordKey),
+        batchKeys: currentBatch.map(wordKey),
         idx,
         initialWordCount,
         correctCount,
@@ -6633,13 +6639,19 @@
       if (!raw || !Array.isArray(raw.orderKeys) || !raw.orderKeys.length) return null;
 
       const byKey = new Map(
-        getModeSource().map((item) => [wordKey(item), item])
+        // Vẫn tìm được câu vừa học dù danh sách hay sai đã rỗng sau khi trả lời đúng.
+        // Ưu tiên dữ liệu bài đang chọn khi một từ xuất hiện trong nhiều bài.
+        [...getAllWords(), ...getDailyWords(), ...(contentType === "vocab" ? scopedRememberWords() : [])]
+          .map((item) => [wordKey(item), item])
       );
       const restoredOrder = raw.orderKeys.map((k) => byKey.get(k)).filter(Boolean);
       if (!restoredOrder.length) return null;
 
       const session = {
         order: restoredOrder,
+        batch: Array.isArray(raw.batchKeys)
+          ? raw.batchKeys.map(key => byKey.get(key)).filter(Boolean)
+          : uniqueSessionItems(restoredOrder),
         idx: Math.min(Math.max(0, Number(raw.idx) || 0), restoredOrder.length),
         initialWordCount: Math.max(1, Number(raw.initialWordCount) || restoredOrder.length),
         correctCount: Math.max(0, Number(raw.correctCount) || 0),
@@ -6662,6 +6674,7 @@
 
     function restoreSession(session) {
       order = session.order.slice();
+      currentBatch = (session.batch || uniqueSessionItems(order)).slice();
       idx = session.idx;
       initialWordCount = session.initialWordCount;
       correctCount = session.correctCount;
@@ -6718,7 +6731,24 @@
       savePersistedStore(BATCH_QUEUE_STORE_KEY, queueStore);
 
       order = [];
+      currentBatch = [];
       sessionComplete = false;
+    }
+
+    function uniqueSessionItems(items) {
+      const seen = new Set();
+      return items.filter(item => {
+        const key = wordKey(item);
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+    }
+
+    function replayBatchItems() {
+      // Các thẻ đã bỏ qua hoặc không tạo được câu hỏi đã bị loại khỏi order.
+      const remainingKeys = new Set(order.map(wordKey));
+      return currentBatch.filter(item => remainingKeys.has(wordKey(item)));
     }
     
 
@@ -7351,7 +7381,7 @@ localStorage.setItem(currentDayStoreKey(), JSON.stringify([...selectedDays]));
       doneArea.appendChild(card);
     }
 
-    function init(forceNew = false) {
+    function init(forceNew = false, replayItems = null) {
       if (typeof stopExamModeIfActive === "function") stopExamModeIfActive();
       if (typeof updateQuizExtraBar === "function") updateQuizExtraBar();
       if (mode === "skipped") {
@@ -7374,8 +7404,9 @@ localStorage.setItem(currentDayStoreKey(), JSON.stringify([...selectedDays]));
         return;
       }
 
-      const source = getModeSource();
-      order = takeNextBatch(source);
+      const source = replayItems || getModeSource();
+      order = replayItems ? replayItems.slice() : takeNextBatch(source);
+      currentBatch = order.slice();
       initialWordCount = order.length;
       idx = 0;
       correctCount = 0;
@@ -7386,7 +7417,9 @@ localStorage.setItem(currentDayStoreKey(), JSON.stringify([...selectedDays]));
       sessionComplete = false;
       deleteSavedSession(sessionKey);
       const currentUnit = currentUnitLabel();
-      batchHint.textContent = batchSize > 0 && source.length > batchSize
+      batchHint.textContent = replayItems
+        ? `Luyện lại đúng ${currentBatch.length} ${currentUnit} của lượt vừa học.`
+        : batchSize > 0 && source.length > batchSize
         ? `Mỗi lượt ${batchSize} ${currentUnit}; lượt sau lấy phần chưa xuất hiện.`
         : `Lượt này có tất cả ${source.length} ${currentUnit}.`;
       updateWrongBadge();
@@ -8760,6 +8793,7 @@ const isRecall = contentType === "grammar" && grammarMode === "recall" && item.d
       quizArea.style.display = "none";
       doneArea.style.display = "block";
       const total = initialWordCount;
+      const replayItems = replayBatchItems();
       let missedHtml = "";
       const escapeHtml = (s) => String(s || "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
       if (missed.length) {
@@ -8789,12 +8823,16 @@ const isRecall = contentType === "grammar" && grammarMode === "recall" && item.d
       <div class="big">${correctCount} / ${total}</div>
       <p>${doneMessage}</p>
       <div class="actions">
-        <button id="btnRestart">Lượt từ tiếp theo</button>
+        ${replayItems.length ? `<button type="button" id="btnReplayBatch">Luyện lại lượt vừa học (${replayItems.length} ${currentUnitLabel()})</button>` : ""}
+        <button type="button" id="btnRestart" class="secondary">Học các ${currentUnitLabel()} tiếp theo →</button>
         ${wrongBtnHtml}
       </div>
       ${missedHtml}
     </div>
   `;
+      document.getElementById("btnReplayBatch")?.addEventListener("click", () => {
+        init(true, replayItems);
+      });
       document.getElementById("btnRestart").addEventListener("click", () => {
         quizArea.style.display = "block";
         doneArea.style.display = "none";
